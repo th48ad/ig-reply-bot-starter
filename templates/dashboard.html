@@ -1,0 +1,792 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center;">
+    <h1>Dashboard</h1>
+    <span id="live-dot" style="font-size:11px; color:#2ecc71; display:flex; align-items:center; gap:4px;">
+        <span style="width:6px; height:6px; background:#2ecc71; border-radius:50%; display:inline-block; animation:pulse 2s infinite;"></span>
+        Live
+    </span>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="number" id="stat-replies">{{ stats.total_replies }}</div>
+        <div class="label">{{ "Keyword Replies Sent" if read_only else "Total Replies Sent" }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="number" id="stat-reels">{{ enabled_reels }}</div>
+        <div class="label">CTA Reels Monitored</div>
+    </div>
+    <div class="stat-card">
+        <div class="number" id="stat-followers" style="color:#ff4081;">{{ "{:,}".format(followers_count) }}</div>
+        <div class="label">Followers</div>
+    </div>
+    <div class="stat-card">
+        <div class="number" id="stat-rules">{{ keyword_variant_count }}</div>
+        <div class="label">Reply Variants</div>
+    </div>
+    <div class="stat-card">
+        <div id="stat-bot-status">
+            {% if bot_running %}
+            <span class="badge badge-running" style="font-size:18px; padding:6px 16px;">RUNNING</span>
+            {% else %}
+            <span class="badge badge-stopped" style="font-size:18px; padding:6px 16px;">STOPPED</span>
+            {% endif %}
+        </div>
+        <div class="label">Bot Status</div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Bot Control</h2>
+    <div style="display:flex; gap:12px; margin-top:12px;">
+        {% if bot_running %}
+        <form method="POST" action="{{ url_for('stop_bot') }}">
+            <button type="submit" class="btn btn-danger">Stop Bot</button>
+        </form>
+        {% else %}
+        <form method="POST" action="{{ url_for('start_bot') }}">
+            <button type="submit" class="btn btn-success">Start Bot (Live)</button>
+        </form>
+        <form method="POST" action="{{ url_for('start_bot') }}">
+            <input type="hidden" name="dry_run" value="1">
+            <button type="submit" class="btn btn-secondary">Start Bot (Dry Run)</button>
+        </form>
+        {% endif %}
+        <button id="pause-keywords-btn" class="btn {{ 'btn-success' if keywords_paused else 'btn-warning' }}" onclick="toggleKeywordsPause()">
+            {{ 'Resume Keywords' if keywords_paused else 'Pause Keywords' }}
+        </button>
+    </div>
+    {% if keywords_paused %}
+    <p style="color:#e65100; font-size:12px; font-weight:600; margin-top:8px;">Keyword replies are PAUSED — AI replies and moderation still active.</p>
+    {% endif %}
+    <p class="text-muted mt-16">
+        {{ enabled_reels }} CTA reels |
+        Webhooks (instant keyword replies) |
+        {{ keyword_variant_count }} reply variants
+    </p>
+    <div style="margin-top:12px;" id="api-usage-area">
+        <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:12px; color:#888; white-space:nowrap;">API Usage</span>
+            <div style="flex:1; height:14px; background:#f0f0f0; border-radius:7px; overflow:hidden;">
+                <div id="api-usage-bar" style="height:100%; width:{{ api_usage.usage_pct }}%; border-radius:7px; transition:width 0.3s;
+                    background:{% if api_usage.usage_pct > 80 %}#fd1d1d{% elif api_usage.usage_pct > 50 %}#fcb045{% else %}#2ecc71{% endif %};">
+                </div>
+            </div>
+            <span id="api-usage-pct" style="font-size:12px; font-weight:600; min-width:40px; text-align:right;
+                color:{% if api_usage.usage_pct > 80 %}#fd1d1d{% elif api_usage.usage_pct > 50 %}#fcb045{% else %}#2ecc71{% endif %};">
+                {{ api_usage.usage_pct }}%
+            </span>
+        </div>
+        <p id="api-throttle-msg" style="font-size:11px; color:#fd1d1d; margin-top:4px; font-weight:600; display:{{ 'block' if api_usage.usage_pct > 80 else 'none' }};">Throttled — AI replies paused until usage drops</p>
+    </div>
+</div>
+
+{% if recent or recent_ai %}
+<div class="card">
+    <div class="replies-header">
+        <h2 style="margin:0;">Recent Replies</h2>
+        <div class="reply-tabs">
+            <button class="reply-tab active" onclick="switchTab('keyword', this)">Keywords ({{ recent | length }})</button>
+            {% if not read_only %}
+            <button class="reply-tab" onclick="switchTab('ai', this)">Smart Replies ({{ recent_ai | length }})</button>
+            <button class="reply-tab" onclick="switchTab('moderated', this)">Moderated</button>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Keyword replies -->
+    <div id="tab-keyword">
+        <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="keyword-filter" onchange="filterByKeyword()" style="padding:6px 12px; border-radius:6px; border:1px solid #ddd; font-size:13px;">
+                <option value="">All Keywords</option>
+            </select>
+            <label style="font-size:12px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+                <input type="checkbox" id="keyword-exclude" onchange="filterByKeyword()"> Exclude
+            </label>
+            {% if read_only %}
+            <input type="checkbox" id="hide-dmd" style="display:none;">
+            {% else %}
+            <label style="font-size:12px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+                <input type="checkbox" id="hide-dmd" onchange="filterByKeyword()"> Hide DM'd
+            </label>
+            {% endif %}
+        </div>
+        <div style="max-height:560px; overflow-y:auto;" onscroll="handleScroll('keyword', this)">
+            <div id="keyword-replies"></div>
+            <div id="keyword-loading" class="text-muted" style="text-align:center; padding:12px; display:none;">Loading...</div>
+        </div>
+    </div>
+
+    <!-- AI replies -->
+    <div id="tab-ai" style="max-height:600px; overflow-y:auto; display:none;" onscroll="handleScroll('ai', this)">
+        <div id="ai-replies"></div>
+        <div id="ai-loading" class="text-muted" style="text-align:center; padding:12px; display:none;">Loading...</div>
+    </div>
+
+    <!-- Moderated -->
+    <div id="tab-moderated" style="max-height:600px; overflow-y:auto; display:none;" >
+        <div id="moderated-replies"></div>
+        <div id="moderated-loading" class="text-muted" style="text-align:center; padding:12px; display:none;">Loading...</div>
+    </div>
+</div>
+{% endif %}
+
+{% set internal_tags = ['ai_generated', 'ai_friend', 'ai_skip', 'pre-existing', 'managed_keyword'] %}
+{% set real_keywords = stats.by_keyword.items() | rejectattr('0', 'in', internal_tags) | list %}
+{% if real_keywords %}
+<div class="card">
+    <h2>Replies by Keyword</h2>
+    <table>
+        <thead><tr><th>Keyword</th><th>Count</th></tr></thead>
+        <tbody>
+            {% for kw, count in real_keywords %}
+            <tr>
+                <td><span class="badge badge-keyword">{{ kw }}</span></td>
+                <td>{{ count }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<style>
+.reply-card {
+    padding: 12px;
+    border-bottom: 1px solid #f0f0f0;
+    transition: opacity 0.2s;
+}
+.reply-card:last-child { border-bottom: none; }
+.reply-card.done { opacity: 0.4; }
+.reply-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+}
+.reply-user {
+    color: #833ab4;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 14px;
+}
+.reply-time {
+    color: #999;
+    font-size: 11px;
+}
+.reply-comment {
+    font-size: 13px;
+    color: #333;
+    margin-bottom: 4px;
+    line-height: 1.3;
+}
+.reply-sent {
+    font-size: 12px;
+    color: #888;
+    margin-bottom: 6px;
+}
+.reply-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.reply-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.reply-actions a, .reply-actions .btn-clip {
+    text-decoration: none;
+    font-size: 20px;
+    min-width: 36px;
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.btn-dm {
+    background: #833ab4;
+    color: white;
+    border: none;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn-undo {
+    background: #eee;
+    color: #666;
+    border: none;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn-read {
+    background: #2ecc71;
+    color: white;
+    border: none;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn-clip {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    opacity: 0.6;
+    transition: opacity 0.2s;
+}
+.btn-clip:hover { opacity: 1; }
+/* Template picker overlay */
+.picker-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.4);
+    z-index: 999;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+.picker-sheet {
+    background: white;
+    border-radius: 16px 16px 0 0;
+    width: 100%;
+    max-width: 500px;
+    max-height: 70vh;
+    overflow-y: auto;
+    padding: 20px 16px;
+    animation: slideUp 0.25s ease;
+}
+@keyframes slideUp {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+}
+.picker-title {
+    font-size: 16px;
+    font-weight: 700;
+    margin-bottom: 12px;
+    color: #262626;
+}
+.picker-item {
+    padding: 12px;
+    border: 1px solid #eee;
+    border-radius: 10px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    transition: all 0.15s;
+    font-size: 14px;
+    line-height: 1.4;
+    color: #333;
+}
+.picker-item:hover, .picker-item:active {
+    border-color: #833ab4;
+    background: #faf5ff;
+}
+.picker-item .picker-tags {
+    margin-bottom: 6px;
+}
+.picker-item .picker-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 600;
+    background: #e8daef;
+    color: #6c3483;
+    margin-right: 4px;
+}
+.picker-item .picker-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.picker-cancel {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    margin-top: 4px;
+    border: none;
+    border-radius: 10px;
+    background: #f0f0f0;
+    color: #555;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.dash-toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    padding: 10px 24px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    transition: transform 0.3s ease;
+    z-index: 1000;
+    pointer-events: none;
+}
+.dash-toast.show { transform: translateX(-50%) translateY(0); }
+.dash-toast.success { background: #2ecc71; color: white; }
+.dash-toast.warning { background: #fcb045; color: #333; }
+.replies-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.btn-del { background:none; border:1px solid #f5c6cb; border-radius:6px; padding:2px 7px; cursor:pointer; font-size:13px; }
+.btn-del:hover { background:#f8d7da; }
+.reply-tabs {
+    display: flex;
+    gap: 4px;
+    background: #f0f0f0;
+    border-radius: 8px;
+    padding: 3px;
+}
+.reply-tab {
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #666;
+    background: none;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s;
+    white-space: nowrap;
+}
+.reply-tab.active {
+    background: white;
+    color: #833ab4;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+}
+.reply-card.new-entry {
+    animation: highlightNew 2s ease;
+}
+@keyframes highlightNew {
+    from { background: #d5f5e3; }
+    to { background: transparent; }
+}
+</style>
+
+<div id="dash-toast" class="dash-toast success">Copied!</div>
+
+<script>
+function showToast(msg, type) {
+    const toast = document.getElementById('dash-toast');
+    toast.textContent = msg;
+    toast.className = 'dash-toast show ' + (type || 'success');
+    setTimeout(() => toast.className = 'dash-toast ' + (type || 'success'), 2500);
+}
+
+function copyText(text) {
+    // navigator.clipboard requires HTTPS; fallback for HTTP
+    if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text);
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    return Promise.resolve();
+}
+
+// Pre-fetch all templates on page load for synchronous clipboard access
+let _templateCache = null;
+fetch('/api/scratch-pad/match-all').then(r => r.json()).then(d => { _templateCache = d.templates || []; });
+
+function copyForKeyword(keyword, btn) {
+    if (!_templateCache) {
+        showToast('Templates loading...', 'warning');
+        return;
+    }
+    const kw = keyword.toLowerCase().trim();
+    const matches = _templateCache.filter(t => {
+        const tags = t.tags.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+        // Same rule as the server: equal, a simple plural, or a whole word inside
+        // the other. Never a bare substring ("me" must not match "compliment").
+        const asWord = (a, b) => new RegExp('(^|[^\\p{L}\\p{N}])' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(e?s)?($|[^\\p{L}\\p{N}])', 'u').test(b);
+        const loose = (a, b) => b === a + 's' || b === a + 'es' || asWord(a, b);
+        return tags.includes(kw) || tags.some(tag => loose(tag, kw) || loose(kw, tag));
+    });
+
+    if (matches.length === 0) {
+        showToast(`No template for "${keyword}" — add one in DM Scratch Pad`, 'warning');
+    } else if (matches.length === 1) {
+        copyText(matches[0].body);
+        fetch(`/api/scratch-pad/${matches[0].id}/copied`, { method: 'POST' });
+        showToast('Copied to clipboard!', 'success');
+    } else {
+        showPicker(matches);
+    }
+}
+
+function showPicker(templates) {
+    const overlay = document.createElement('div');
+    overlay.className = 'picker-overlay';
+    overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+
+    let items = '';
+    for (const t of templates) {
+        const tags = t.tags.split(',').filter(s => s.trim()).map(s =>
+            `<span class="picker-tag">${s.trim()}</span>`
+        ).join('');
+        const preview = t.body.length > 120 ? t.body.substring(0, 120) + '...' : t.body;
+        items += `<div class="picker-item" data-id="${t.id}" data-body="${t.body.replace(/"/g, '&quot;')}">
+            <div class="picker-tags">${tags}</div>
+            <div class="picker-body">${preview}</div>
+        </div>`;
+    }
+
+    overlay.innerHTML = `<div class="picker-sheet">
+        <div class="picker-title">Choose a template (${templates.length})</div>
+        ${items}
+        <button class="picker-cancel" onclick="this.closest('.picker-overlay').remove()">Cancel</button>
+    </div>`;
+
+    overlay.querySelectorAll('.picker-item').forEach(item => {
+        item.onclick = () => {
+            const body = item.getAttribute('data-body');
+            const id = item.getAttribute('data-id');
+            copyText(body);
+            fetch(`/api/scratch-pad/${id}/copied`, { method: 'POST' });
+            overlay.remove();
+            showToast('Copied to clipboard!', 'success');
+        };
+    });
+
+    document.body.appendChild(overlay);
+}
+
+// --- Replies (most recent first, load more on demand) ---
+const READ_ONLY = {{ 'true' if read_only else 'false' }};
+const replyState = { keyword: { loaded: false, offset: 0, hasMore: false, loading: false }, ai: { loaded: false, offset: 0, hasMore: false, loading: false }, moderated: { loaded: false, offset: 0, hasMore: false, loading: false } };
+
+function renderReplyCard(r, isAi) {
+    const doneClass = (r.dm_done && !READ_ONLY) ? ' done' : '';
+    const isMod = r.keyword === 'moderated' || r.keyword === 'mod_skip' || r.keyword === 'ai_skip';
+    // Keyword comment on a reel handled by another tool: shown with the keywords, but the bot didn't reply
+    const isManaged = r.keyword === 'managed_keyword';
+    const managedKw = isManaged ? ((r.reply || '').match(/another tool: (.+)\)$/) || [])[1] : '';
+    const badge = isManaged
+        ? '<span class="badge" style="background:#fde68a; color:#92400e;">Other tool</span>'
+            + (managedKw ? ` <span class="badge badge-keyword">${managedKw}</span>` : '')
+        : isMod
+        ? (r.keyword === 'moderated'
+            ? '<span class="badge" style="background:#f8d7da; color:#721c24;">Deleted</span>'
+            : '<span class="badge" style="background:#fff3cd; color:#856404;">' + (r.keyword === 'ai_skip' ? 'AI Skip' : 'Skipped') + '</span>')
+        : isAi
+        ? (r.keyword === 'ai_friend'
+            ? '<span class="badge" style="background:#fce4ec; color:#c62828;">Friend</span>'
+            : '<span class="badge" style="background:#d5f5e3; color:#1e8449;">AI</span>')
+        : `<span class="badge badge-keyword">${r.keyword}</span>`;
+    const replyLabel = isManaged
+        ? '<div class="reply-sent" style="color:#92400e;">Left for another tool (no bot reply)</div>'
+        : isMod
+        ? `<div class="reply-sent" style="color:#c62828;">${(r.reply || '').substring(0, 80)}</div>`
+        : isAi
+        ? `<div class="reply-sent" style="color:#2ecc71;">${r.keyword === 'ai_friend' ? 'Friend' : 'AI'} Reply: ${(r.reply || '').substring(0, 80)}</div>`
+        : `<div class="reply-sent">Replied: ${(r.reply || '').substring(0, 60)}</div>`;
+    const isMod2 = r.keyword === 'moderated' || r.keyword === 'mod_skip' || r.keyword === 'ai_skip';
+    // Keyword cards: "DM'd" is a manual tick-off for your own tracking (the bot sends the DMs itself).
+    // Reviewers can't change anything, so they get no button.
+    const actionBtn = (isMod2 || READ_ONLY) ? ''
+        : r.dm_done
+        ? `<button onclick="markUndone('${r.comment_id}', this)" class="btn-undo">Undo</button>`
+        : (isAi
+            ? `<button onclick="markDone('${r.comment_id}', this)" class="btn-read">Read</button>`
+            : `<button onclick="markDone('${r.comment_id}', this)" class="btn-dm">DM'd</button>`);
+    // Other-tool rows keep the buttons too, for when someone has to be DM'd by hand
+    const clipKw = isManaged ? managedKw : r.keyword;
+    // Delete is on Smart Replies cards only; keyword cards have DM'd instead
+    const delBtn = (isMod2 || READ_ONLY || !isAi) ? '' : `<button onclick="deleteComment('${r.comment_id}', '${r.username}', this)" class="btn-del" title="Delete this comment on Instagram">🗑</button>`;
+    const clipBtn = (isAi || isMod2 || !clipKw) ? '' : `<button onclick="copyForKeyword('${clipKw}', this)" class="btn-clip" title="Copy DM template">📋</button>`;
+
+    return `<div class="reply-card${doneClass}" id="row-${r.comment_id}" data-keyword="${r.keyword || ''}">
+        <div class="reply-header">
+            <a href="https://instagram.com/${r.username}" target="_blank" class="reply-user">@${r.username}</a>
+            <span class="reply-time">${(r.time || '').substring(5, 16)}</span>
+        </div>
+        <div class="reply-comment">"${(r.comment || '').substring(0, 80)}"</div>
+        ${replyLabel}
+        <div class="reply-footer">
+            ${badge}
+            <div class="reply-actions">
+                ${r.permalink ? `<a href="${r.permalink}" target="_blank" title="View post">🔗</a>` : ''}
+                <a href="https://ig.me/m/${r.username}" target="_blank" title="DM @${r.username}">💬</a>
+                ${clipBtn}
+                ${actionBtn}
+                ${delBtn}
+            </div>
+        </div>
+    </div>`;
+}
+
+function getKeywordFilterParams() {
+    const selected = document.getElementById('keyword-filter').value;
+    const exclude = document.getElementById('keyword-exclude').checked;
+    const hideDmd = document.getElementById('hide-dmd').checked;
+    let params = '';
+    if (selected && exclude) params += `&exclude_keyword=${encodeURIComponent(selected)}`;
+    else if (selected) params += `&keyword=${encodeURIComponent(selected)}`;
+    if (hideDmd) params += '&hide_dmd=1';
+    return params;
+}
+
+async function loadReplies(tab) {
+    if (replyState[tab].loaded) return;
+
+    try {
+        const filterParams = tab === 'keyword' ? getKeywordFilterParams() : '';
+        const resp = await fetch(`/api/replies?tab=${tab}&offset=0&limit=50${filterParams}`);
+        const data = await resp.json();
+        const container = document.getElementById(tab + '-replies');
+
+        if (!data.replies.length) {
+            container.innerHTML = `<p class="text-muted" style="text-align:center; padding:24px;">No ${tab === 'ai' ? 'Smart Replies' : 'keyword replies'} yet.</p>`;
+        } else {
+            const isAi = tab === 'ai';
+            container.innerHTML = '';
+            for (const r of data.replies) {
+                knownIds.add(r.comment_id);
+                container.insertAdjacentHTML('beforeend', renderReplyCard(r, isAi));
+            }
+            replyState[tab].offset = data.replies.length;
+            replyState[tab].hasMore = data.has_more;
+            // Update tab count
+            const tabs = document.querySelectorAll('.reply-tab');
+            tabs[tab === 'ai' ? 1 : 0].textContent = `${tab === 'ai' ? 'Smart Replies' : 'Keywords'} (${data.total})`;
+        }
+        replyState[tab].loaded = true;
+        if (tab === 'keyword') populateKeywordDropdown();
+        // Show/hide load more button
+        const moreBtn = document.getElementById(tab + '-more');
+        if (moreBtn) moreBtn.style.display = replyState[tab].hasMore ? 'block' : 'none';
+    } catch (e) {
+        console.error('Failed to load replies:', e);
+    }
+}
+
+async function populateKeywordDropdown() {
+    try {
+        const resp = await fetch('/api/keywords/list');
+        const data = await resp.json();
+        const select = document.getElementById('keyword-filter');
+        const current = select.value;
+        select.innerHTML = '<option value="">All Keywords</option>';
+        for (const kw of data.keywords) {
+            select.innerHTML += `<option value="${kw}" ${kw === current ? 'selected' : ''}>${kw}</option>`;
+        }
+    } catch (e) {}
+}
+
+function filterByKeyword() {
+    // Reset state and reload from server with filter params
+    replyState.keyword.loaded = false;
+    replyState.keyword.offset = 0;
+    replyState.keyword.hasMore = false;
+    replyState.keyword.loading = false;
+    document.getElementById('keyword-replies').innerHTML = '';
+    loadReplies('keyword');
+}
+
+function handleScroll(tab, el) {
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 100) {
+        loadMore(tab);
+    }
+}
+
+async function loadMore(tab) {
+    const state = replyState[tab];
+    if (!state.hasMore || state.loading) return;
+    state.loading = true;
+    document.getElementById(tab + '-loading').style.display = '';
+    try {
+        const filterParams = tab === 'keyword' ? getKeywordFilterParams() : '';
+        const resp = await fetch(`/api/replies?tab=${tab}&offset=${state.offset}&limit=50${filterParams}`);
+        const data = await resp.json();
+        const container = document.getElementById(tab + '-replies');
+        const isAi = tab === 'ai';
+        for (const r of data.replies) {
+            if (!knownIds.has(r.comment_id)) {
+                knownIds.add(r.comment_id);
+                container.insertAdjacentHTML('beforeend', renderReplyCard(r, isAi));
+            }
+        }
+        state.offset += data.replies.length;
+        state.hasMore = data.has_more;
+    } catch (e) {}
+    state.loading = false;
+    document.getElementById(tab + '-loading').style.display = 'none';
+}
+
+function switchTab(tab, btn) {
+    document.getElementById('tab-keyword').style.display = tab === 'keyword' ? '' : 'none';
+    document.getElementById('tab-ai').style.display = tab === 'ai' ? '' : 'none';
+    document.getElementById('tab-moderated').style.display = tab === 'moderated' ? '' : 'none';
+    document.querySelectorAll('.reply-tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    // Load if not yet loaded
+    if (!replyState[tab].loaded) loadReplies(tab);
+}
+
+// Initial load
+loadReplies('keyword');
+
+async function deleteComment(commentId, username, btn) {
+    if (!confirm(`Delete @${username}'s comment on Instagram? Replies under it go too. This can't be undone.`)) return;
+    btn.disabled = true;
+    try {
+        const resp = await fetch(`/api/comments/${commentId}/delete`, { method: 'POST' });
+        const data = await resp.json();
+        if (data.status === 'ok') {
+            const row = document.getElementById('row-' + commentId);
+            if (row) row.remove();
+            replyState.moderated.loaded = false;   // so the Moderated tab reloads with it
+        } else {
+            alert(data.message || 'Could not delete the comment.');
+            btn.disabled = false;
+        }
+    } catch (e) {
+        alert('Could not delete the comment: ' + e.message);
+        btn.disabled = false;
+    }
+}
+
+async function markDone(commentId, btn) {
+    const resp = await fetch(`/api/mark-done/${commentId}`, { method: 'POST' });
+    if (resp.ok) {
+        const row = document.getElementById('row-' + commentId);
+        row.classList.add('done');
+        const isAi = row.closest('#tab-ai') !== null;
+        btn.outerHTML = '<button onclick="markUndone(\'' + commentId + '\', this)" class="btn-undo">Undo</button>';
+    }
+}
+
+async function markUndone(commentId, btn) {
+    const resp = await fetch(`/api/mark-undone/${commentId}`, { method: 'POST' });
+    if (resp.ok) {
+        const row = document.getElementById('row-' + commentId);
+        row.classList.remove('done');
+        const isAi = row.closest('#tab-ai') !== null;
+        const label = isAi ? 'Read' : "DM'd";
+        const cls = isAi ? 'btn-read' : 'btn-dm';
+        btn.outerHTML = '<button onclick="markDone(\'' + commentId + '\', this)" class="' + cls + '">' + label + '</button>';
+    }
+}
+
+// --- Auto-refresh polling ---
+// Track known IDs from infinite scroll to avoid duplicates on poll
+let knownIds = new Set();
+
+function updateUsageBar(pct) {
+    const bar = document.getElementById('api-usage-bar');
+    const label = document.getElementById('api-usage-pct');
+    const throttle = document.getElementById('api-throttle-msg');
+    const color = pct > 80 ? '#fd1d1d' : pct > 50 ? '#fcb045' : '#2ecc71';
+    bar.style.width = pct + '%';
+    bar.style.background = color;
+    label.textContent = pct + '%';
+    label.style.color = color;
+    throttle.style.display = pct > 80 ? 'block' : 'none';
+}
+
+async function toggleKeywordsPause() {
+    try {
+        const resp = await fetch('/api/keywords/pause', { method: 'POST' });
+        const data = await resp.json();
+        const btn = document.getElementById('pause-keywords-btn');
+        if (data.paused) {
+            btn.textContent = 'Resume Keywords';
+            btn.className = 'btn btn-success';
+            showToast('Keyword replies PAUSED', 'warning');
+        } else {
+            btn.textContent = 'Pause Keywords';
+            btn.className = 'btn btn-warning';
+            showToast('Keyword replies resumed', 'success');
+        }
+    } catch (e) {
+        showToast('Failed to toggle', 'warning');
+    }
+}
+
+async function pollDashboard() {
+    try {
+        const resp = await fetch('/api/dashboard');
+        if (!resp.ok) return;
+        const data = await resp.json();
+
+        // Update stats
+        document.getElementById('stat-replies').textContent = data.stats.total_replies;
+        document.getElementById('stat-reels').textContent = data.enabled_reels;
+        document.getElementById('stat-rules').textContent = data.keyword_variant_count;
+
+        // Update bot status
+        const statusEl = document.getElementById('stat-bot-status');
+        if (data.bot_running) {
+            statusEl.innerHTML = '<span class="badge badge-running" style="font-size:18px; padding:6px 16px;">RUNNING</span>';
+        } else {
+            statusEl.innerHTML = '<span class="badge badge-stopped" style="font-size:18px; padding:6px 16px;">STOPPED</span>';
+        }
+
+        // Update API usage
+        updateUsageBar(data.api_usage.usage_pct);
+
+        // Update keywords paused state
+        const pauseBtn = document.getElementById('pause-keywords-btn');
+        if (data.keywords_paused) {
+            pauseBtn.textContent = 'Resume Keywords';
+            pauseBtn.className = 'btn btn-success';
+        } else {
+            pauseBtn.textContent = 'Pause Keywords';
+            pauseBtn.className = 'btn btn-warning';
+        }
+
+        // Prepend new keyword replies
+        const keywordContainer = document.getElementById('keyword-replies');
+        for (const r of data.recent) {
+            if (!knownIds.has(r.comment_id)) {
+                knownIds.add(r.comment_id);
+                const placeholder = keywordContainer.querySelector('.text-muted');
+                if (placeholder) placeholder.remove();
+                keywordContainer.insertAdjacentHTML('afterbegin', renderReplyCard(r, false));
+            }
+        }
+
+        // Prepend new AI replies
+        const aiContainer = document.getElementById('ai-replies');
+        for (const r of data.recent_ai) {
+            if (!knownIds.has(r.comment_id)) {
+                knownIds.add(r.comment_id);
+                const placeholder = aiContainer.querySelector('.text-muted');
+                if (placeholder) placeholder.remove();
+                aiContainer.insertAdjacentHTML('afterbegin', renderReplyCard(r, true));
+            }
+        }
+    } catch (e) {
+        // Silently fail — will retry next poll
+    }
+}
+
+// Poll every 10 seconds
+setInterval(pollDashboard, 10000);
+</script>
+{% endblock %}

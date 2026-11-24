@@ -1,0 +1,1038 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <h1>Insights</h1>
+    <div style="display:flex; gap:4px; align-items:center;">
+        <span class="text-muted" id="cache-age" style="font-size:11px; margin-right:8px;"></span>
+        <button class="period-pill" data-period="7">7d</button>
+        <button class="period-pill" data-period="14">14d</button>
+        <button class="period-pill active" data-period="30">30d</button>
+        <button class="period-pill" data-period="90">90d</button>
+    </div>
+</div>
+
+<!-- Loading state -->
+<div id="loading-state" style="text-align:center; padding:60px 20px; {% if has_data %}display:none;{% endif %}">
+    <div style="font-size:24px; margin-bottom:12px;">Loading insights...</div>
+    <div class="text-muted">Fetching data from Instagram. This takes about 30 seconds on first load.</div>
+    <div style="margin-top:20px;">
+        <div class="spinner"></div>
+    </div>
+</div>
+
+<!-- Main content (hidden until data loads) -->
+<div id="insights-content" style="{% if not has_data %}display:none;{% endif %}">
+
+    <!-- Overview Cards -->
+    <div class="stats-grid" id="overview-cards">
+        <div class="stat-card" style="cursor:pointer;" onclick="scrollToSection('reach-section')">
+            <div class="number" id="stat-reached">--</div>
+            <div class="label">Accounts Reached</div>
+            <div id="reached-sub" class="text-muted" style="font-size:11px; margin-top:4px;"></div>
+        </div>
+        <div class="stat-card" style="cursor:pointer;" onclick="scrollToSection('engaged-section')">
+            <div class="number" id="stat-engaged">--</div>
+            <div class="label">Accounts Engaged</div>
+            <div id="engaged-sub" class="text-muted" style="font-size:11px; margin-top:4px;"></div>
+        </div>
+        <div class="stat-card">
+            <div class="number" id="stat-followers">--</div>
+            <div class="label">Total Followers</div>
+            <div id="followers-sub" class="text-muted" style="font-size:11px; margin-top:4px;"></div>
+        </div>
+    </div>
+
+    <!-- Follower Growth -->
+    <div class="card">
+        <h2>Follower Growth</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+            <div id="followers-current" style="font-size:13px; color:#888;"></div>
+            <div id="followers-view" style="display:none; gap:6px;">
+                <button type="button" class="btn btn-sm" data-view="net" onclick="setFollowersView('net')">Net</button>
+                <button type="button" class="btn btn-sm" data-view="split" onclick="setFollowersView('split')">Followed &amp; unfollowed</button>
+            </div>
+        </div>
+        <canvas id="followers-chart" height="220"></canvas>
+        <p class="text-muted" id="followers-note" style="font-size:11px; margin-top:8px;">
+            Line = total followers. Bars = daily new followers (24-48h delay from Instagram).
+        </p>
+    </div>
+
+    <!-- Reach Bar Chart -->
+    <div class="card" id="reach-section">
+        <h2>Reach</h2>
+        <canvas id="reach-chart" height="200"></canvas>
+    </div>
+
+    <!-- Top Performing Content -->
+    <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <h2 style="margin-bottom:0;">Top Content</h2>
+            <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
+                <button class="sort-pill active" data-sort="reach">Reach</button>
+                <button class="sort-pill" data-sort="views">Views</button>
+                <button class="sort-pill" data-sort="likes">Likes</button>
+                <button class="sort-pill" data-sort="comments">Comments</button>
+                <button class="sort-pill" data-sort="shares">Shares</button>
+                <button class="sort-pill" data-sort="saved">Saves</button>
+                <span style="width:1px; height:18px; background:#ddd; margin:0 4px;"></span>
+                <button class="sort-pill" data-sort="hot">Hot</button>
+                <button class="sort-pill" data-sort="viral">Viral</button>
+                <button class="order-pill" id="order-toggle" onclick="toggleOrder()">Newest</button>
+            </div>
+        </div>
+        <div style="margin-bottom:12px;">
+            <button class="filter-pill active" data-filter="all" onclick="setTopFilter('all', this)">All</button>
+            <button class="filter-pill" data-filter="trial" onclick="setTopFilter('trial', this)">Trial Only</button>
+            <button class="filter-pill" data-filter="feed" onclick="setTopFilter('feed', this)">Feed Only</button>
+            <button class="filter-pill" data-filter="promote" onclick="setTopFilter('promote', this)">Promote</button>
+        </div>
+        <div id="top-posts-grid" class="top-grid" style="max-height:900px; overflow-y:auto; padding-right:4px;"></div>
+    </div>
+
+    <!-- Content Breakdown -->
+    <div class="card">
+        <h2>Content You Shared</h2>
+        <table id="content-table">
+            <thead>
+                <tr>
+                    <th>Type</th>
+                    <th style="text-align:right;">Reach</th>
+                    <th style="text-align:right;">Interactions</th>
+                </tr>
+            </thead>
+            <tbody id="content-body"></tbody>
+        </table>
+    </div>
+
+    <!-- Followers vs Non-Followers -->
+    <div class="card" id="reach-split-section">
+        <h2>Reached: Followers vs Non-Followers</h2>
+        <div id="reach-split-bars"></div>
+    </div>
+
+    <!-- Engagement Breakdown -->
+    <div class="card" id="engaged-section">
+        <h2>Engagement Breakdown</h2>
+        <canvas id="engagement-chart" height="180"></canvas>
+    </div>
+
+
+    <!-- Audience Demographics -->
+    <div class="card">
+        <h2>Audience</h2>
+        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:12px;">
+            <button class="aud-tab active" data-tab="age">Age</button>
+            <button class="aud-tab" data-tab="gender">Gender</button>
+            <button class="aud-tab" data-tab="city">Cities</button>
+            <button class="aud-tab" data-tab="country">Countries</button>
+        </div>
+        <div id="audience-content"></div>
+    </div>
+</div>
+
+<!-- Post Deep Dive Bottom Sheet -->
+<div id="post-overlay" class="overlay" style="display:none;" onclick="if(event.target===this)closePostDetail()">
+    <div class="bottom-sheet">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+            <h2 style="margin:0;" id="post-detail-title">Post Details</h2>
+            <button onclick="closePostDetail()" style="background:none; border:none; font-size:20px; cursor:pointer; padding:4px 8px;">&times;</button>
+        </div>
+        <div id="post-detail-body"></div>
+    </div>
+</div>
+
+<style>
+    .period-pill, .sort-pill, .aud-tab {
+        padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 500;
+        border: none; background: #f0f0f0; color: #555; cursor: pointer; transition: all 0.15s;
+    }
+    .period-pill:hover, .sort-pill:hover, .aud-tab:hover { background: #e0e0e0; }
+    .period-pill.active, .trend-pill.active { background: #833ab4; color: white; }
+    .trend-pill {
+        padding: 3px 10px; border-radius: 10px; font-size: 11px; font-weight: 500;
+        border: none; background: #f0f0f0; color: #555; cursor: pointer; transition: all 0.15s;
+    }
+    .trend-pill:hover { background: #e0e0e0; }
+    .sort-pill.active { background: #4F8EF7; color: white; }
+    .sort-pill[data-sort="hot"] { background: #fff0ea; color: #ff6b35; }
+    .sort-pill[data-sort="hot"]:hover { background: #ffe0d0; }
+    .sort-pill[data-sort="hot"].active { background: #ff6b35; color: white; }
+    .sort-pill[data-sort="viral"] { background: #fef0ff; color: #c026d3; }
+    .sort-pill[data-sort="viral"]:hover { background: #fae0fc; }
+    .sort-pill[data-sort="viral"].active { background: #c026d3; color: white; }
+    .filter-pill {
+        padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 500;
+        border: none; background: #f0f0f0; color: #555; cursor: pointer; transition: all 0.15s;
+    }
+    .filter-pill:hover { background: #e0e0e0; }
+    .filter-pill.active { background: #7c3aed; color: white; }
+    .order-pill {
+        padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 500;
+        border: 1px solid #ddd; background: white; color: #555; cursor: pointer; transition: all 0.15s;
+    }
+    .order-pill:hover { background: #f0f0f0; }
+    .order-pill.active { background: #333; color: white; border-color: #333; }
+    .aud-tab.active { background: #833ab4; color: white; }
+
+    .top-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 12px;
+    }
+    .top-post {
+        background: #fafafa; border-radius: 8px; overflow: hidden; cursor: pointer;
+        transition: transform 0.15s, box-shadow 0.15s;
+    }
+    .top-post:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+    .top-post img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+    .trial-badge {
+        position: absolute; top: 6px; left: 6px;
+        background: #7c3aed; color: white; font-size: 10px; font-weight: 600;
+        padding: 2px 6px; border-radius: 4px;
+    }
+    .promote-badge {
+        position: absolute; top: 6px; left: 6px;
+        background: #f59e0b; color: white; font-size: 10px; font-weight: 600;
+        padding: 2px 6px; border-radius: 4px;
+        animation: promote-pulse 2s infinite;
+    }
+    @keyframes promote-pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.7; }
+    }
+    .promote-dismiss {
+        display: inline-block; margin-left: 4px; cursor: pointer;
+        background: rgba(0,0,0,0.3); color: white; border: none;
+        border-radius: 50%; width: 14px; height: 14px; line-height: 12px;
+        font-size: 10px; text-align: center; vertical-align: middle;
+        padding: 0;
+    }
+    .promote-dismiss:hover { background: rgba(0,0,0,0.6); }
+    .insights-toast {
+        position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(80px);
+        background: #333; color: white; padding: 10px 20px; border-radius: 8px;
+        font-size: 13px; z-index: 9999; transition: transform 0.3s ease;
+    }
+    .insights-toast.show { transform: translateX(-50%) translateY(0); }
+    .top-post .post-stats { padding: 8px; font-size: 12px; }
+    .top-post .post-stats .stat-row { display: flex; justify-content: space-between; margin-top: 2px; }
+    .top-post .post-stats .stat-label { color: #888; }
+
+    .bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .bar-label { width: 100px; font-size: 13px; color: #555; text-align: right; flex-shrink: 0; }
+    .bar-track { flex: 1; height: 24px; background: #f0f0f0; border-radius: 4px; overflow: hidden; position: relative; }
+    .bar-fill { height: 100%; border-radius: 4px; transition: width 0.5s; }
+    .bar-value { position: absolute; right: 8px; top: 3px; font-size: 12px; font-weight: 600; color: #333; }
+
+    .split-bar { display: flex; height: 32px; border-radius: 8px; overflow: hidden; margin: 12px 0; }
+    .split-segment { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: white; transition: width 0.5s; }
+
+    .overlay {
+        position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+        background: rgba(0,0,0,0.5); z-index: 1000;
+        display: flex; align-items: flex-end; justify-content: center;
+    }
+    .bottom-sheet {
+        background: white; border-radius: 16px 16px 0 0; padding: 24px;
+        max-width: 500px; width: 100%; max-height: 80vh; overflow-y: auto;
+    }
+
+    .spinner {
+        width: 32px; height: 32px; border: 3px solid #f0f0f0; border-top: 3px solid #833ab4;
+        border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .metric-grid {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px;
+    }
+    .metric-item { text-align: center; padding: 12px; background: #f8f8f8; border-radius: 8px; }
+    .metric-item .metric-val { font-size: 20px; font-weight: 700; color: #333; }
+    .metric-item .metric-label { font-size: 11px; color: #888; margin-top: 2px; }
+
+    .reel-gain-row {
+        display: flex; align-items: center; gap: 12px; padding: 10px 0;
+        border-bottom: 1px solid #f0f0f0; transition: background 0.15s;
+    }
+    .reel-gain-row:hover { background: #fafafa; }
+    .reel-gain-row:last-child { border-bottom: none; }
+    .reel-gain-thumb { width: 48px; height: 48px; border-radius: 6px; object-fit: cover; flex-shrink: 0; }
+    .reel-gain-info { flex: 1; min-width: 0; }
+    .reel-gain-caption { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .reel-gain-count { text-align: right; flex-shrink: 0; min-width: 60px; }
+
+    @media (max-width: 600px) {
+        .top-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+        .bar-label { width: 70px; font-size: 11px; }
+        .reel-gain-thumb { width: 40px; height: 40px; }
+    }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<script>
+let currentPeriod = 30;
+let reachChart = null;
+let engagementChart = null;
+let followersChart = null;
+let pollTimer = null;
+
+function fmt(n) {
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+    return n.toLocaleString();
+}
+
+function scrollToSection(id) {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// --- Period Selector ---
+document.querySelectorAll('.period-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.period-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentPeriod = parseInt(btn.dataset.period);
+        loadOverview();
+        loadFollowers();
+    });
+});
+
+// --- Sort pills for top posts ---
+document.querySelectorAll('.sort-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.sort-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentSort = btn.dataset.sort;
+        loadTopPosts(btn.dataset.sort);
+    });
+});
+
+// --- Audience tabs ---
+document.querySelectorAll('.aud-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.aud-tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        loadAudience(btn.dataset.tab);
+    });
+});
+
+// --- Load Overview ---
+async function loadOverview() {
+    try {
+        const resp = await fetch('/api/insights/overview?period=' + currentPeriod);
+        const data = await resp.json();
+
+        if (data.status === 'loading') {
+            document.getElementById('loading-state').style.display = '';
+            document.getElementById('insights-content').style.display = 'none';
+            if (!pollTimer) pollTimer = setInterval(loadOverview, 3000);
+            return;
+        }
+
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        document.getElementById('loading-state').style.display = 'none';
+        document.getElementById('insights-content').style.display = '';
+
+        // Overview cards
+        document.getElementById('stat-reached').textContent = fmt(data.reached);
+        document.getElementById('stat-engaged').textContent = fmt(data.engaged);
+        document.getElementById('stat-followers').textContent = data.followers_count.toLocaleString();
+
+        const netFollows = (data.follows || 0) - (data.unfollows || 0);
+        const sign = netFollows >= 0 ? '+' : '';
+        document.getElementById('followers-sub').textContent = sign + fmt(netFollows) + ' net';
+        document.getElementById('followers-sub').style.color = netFollows >= 0 ? '#2e7d32' : '#c62828';
+
+        // Reach sub: follower vs non-follower
+        if (data.reached > 0 && data.reached_nonfollower) {
+            const nfPct = Math.round(data.reached_nonfollower / data.reached * 100);
+            document.getElementById('reached-sub').textContent = nfPct + '% non-followers';
+        }
+
+        // Engaged sub: engagement rate
+        if (data.reached > 0 && data.engaged) {
+            const engRate = (data.engaged / data.reached * 100).toFixed(1);
+            document.getElementById('engaged-sub').textContent = engRate + '% engagement rate';
+        }
+
+        // Reach bar chart
+        renderReachChart(data.daily_reach);
+
+        // Content breakdown table
+        renderContentTable(data.content_breakdown);
+
+        // Reach split bars
+        renderReachSplit(data.reached_follower || 0, data.reached_nonfollower || 0);
+
+        // Engagement breakdown chart
+        renderEngagementChart(data.likes, data.comments, data.shares, data.saves);
+
+    } catch (e) {
+        console.error('Failed to load overview:', e);
+    }
+}
+
+// --- Reach Bar Chart ---
+function renderReachChart(dailyReach) {
+    const labels = dailyReach.map(d => {
+        const dt = new Date(d.date + 'T00:00:00');
+        return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    });
+    const values = dailyReach.map(d => d.value);
+
+    if (reachChart) reachChart.destroy();
+    const ctx = document.getElementById('reach-chart').getContext('2d');
+    reachChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [{
+                data: values,
+                backgroundColor: '#4F8EF7',
+                borderRadius: 4,
+                borderSkipped: false,
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { display: false },
+                tooltip: { callbacks: { label: ctx => fmt(ctx.raw) } }
+            },
+            scales: {
+                y: { beginAtZero: true, ticks: { callback: v => fmt(v) } },
+                x: { grid: { display: false } }
+            }
+        }
+    });
+}
+
+// --- Content Breakdown Table ---
+function renderContentTable(content) {
+    const tbody = document.getElementById('content-body');
+    const icons = { REEL: 'Reels', POST: 'Posts', STORY: 'Stories', CAROUSEL_CONTAINER: 'Carousels' };
+    tbody.innerHTML = '';
+    for (const [type, metrics] of Object.entries(content).sort((a, b) => (b[1].reach || 0) - (a[1].reach || 0))) {
+        if (type === 'DEFAULT_DO_NOT_USE') continue;
+        const label = icons[type] || type;
+        tbody.innerHTML += `<tr>
+            <td>${label}</td>
+            <td style="text-align:right;">${fmt(metrics.reach || 0)}</td>
+            <td style="text-align:right;">${fmt(metrics.total_interactions || 0)}</td>
+        </tr>`;
+    }
+}
+
+// --- Reach Split ---
+function renderReachSplit(follower, nonfollower) {
+    const total = follower + nonfollower;
+    if (total === 0) { document.getElementById('reach-split-bars').innerHTML = '<p class="text-muted">No data</p>'; return; }
+    const fPct = (follower / total * 100).toFixed(1);
+    const nfPct = (nonfollower / total * 100).toFixed(1);
+    document.getElementById('reach-split-bars').innerHTML = `
+        <div class="split-bar">
+            <div class="split-segment" style="width:${fPct}%; background:#4F8EF7;">${fPct}% Followers</div>
+            <div class="split-segment" style="width:${nfPct}%; background:#833ab4;">${nfPct}% Non-followers</div>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:#888;">
+            <span>${fmt(follower)} followers</span>
+            <span>${fmt(nonfollower)} non-followers</span>
+        </div>`;
+}
+
+// --- Engagement Chart ---
+function renderEngagementChart(likes, comments, shares, saves) {
+    if (engagementChart) engagementChart.destroy();
+    const ctx = document.getElementById('engagement-chart').getContext('2d');
+    engagementChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['Likes', 'Shares', 'Saves', 'Comments'],
+            datasets: [{
+                data: [likes, shares, saves, comments],
+                backgroundColor: ['#e74c3c', '#3498db', '#f39c12', '#2ecc71'],
+                borderRadius: 4,
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            plugins: { legend: { display: false },
+                tooltip: { callbacks: { label: ctx => fmt(ctx.raw) } }
+            },
+            scales: {
+                x: { beginAtZero: true, ticks: { callback: v => fmt(v) } },
+                y: { grid: { display: false } }
+            }
+        }
+    });
+}
+
+// --- Top Posts ---
+let allTopPosts = [];
+let currentTopFilter = 'all';
+let currentSort = 'reach';
+let orderByRecent = false;
+
+async function loadTopPosts(sortBy = 'reach') {
+    currentSort = sortBy;
+    try {
+        const resp = await fetch('/api/insights/top-posts?sort=' + sortBy + '&limit=200');
+        const data = await resp.json();
+
+        if (!data.posts || data.posts.length === 0) {
+            document.getElementById('top-posts-grid').innerHTML = '<p class="text-muted">No post insights yet. Data will appear after the first refresh.</p>';
+            return;
+        }
+
+        allTopPosts = data.posts;
+        renderTopPosts();
+    } catch (e) {
+        console.error('Failed to load top posts:', e);
+    }
+}
+
+function setTopFilter(filter, btn) {
+    document.querySelectorAll('.filter-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentTopFilter = filter;
+    renderTopPosts();
+}
+
+function toggleOrder() {
+    orderByRecent = !orderByRecent;
+    document.getElementById('order-toggle').classList.toggle('active', orderByRecent);
+    renderTopPosts();
+}
+
+function renderTopPosts() {
+    const grid = document.getElementById('top-posts-grid');
+    let posts = [...allTopPosts];
+
+    if (currentTopFilter === 'trial') {
+        posts = posts.filter(p => p.is_trial);
+    } else if (currentTopFilter === 'feed') {
+        posts = posts.filter(p => !p.is_trial);
+    } else if (currentTopFilter === 'promote') {
+        posts = posts.filter(p => p.promote);
+    }
+
+    if (orderByRecent) {
+        // Primary: metric descending. Secondary: newest first (tiebreaker)
+        posts.sort((a, b) => {
+            const metricCmp = (b.metrics?.[currentSort] || 0) - (a.metrics?.[currentSort] || 0);
+            if (metricCmp !== 0) return metricCmp;
+            return (b.timestamp || '').localeCompare(a.timestamp || '');
+        });
+    }
+
+    if (posts.length === 0) {
+        grid.innerHTML = '<p class="text-muted" style="padding:16px; text-align:center;">No matching content.</p>';
+        return;
+    }
+
+    const metric = currentSort;
+    const isHot = currentSort === 'hot';
+    const isViral = currentSort === 'viral';
+    const isComputed = isHot || isViral;
+    const metricLabel = isHot ? 'Momentum' : isViral ? 'Acceleration' : metric.charAt(0).toUpperCase() + metric.slice(1);
+
+    grid.innerHTML = posts.map(p => {
+        const dateStr = (p.timestamp || '').slice(0, 10);
+        let primaryValue, secondaryLabel, secondaryValue;
+        if (isHot) {
+            primaryValue = '+' + fmt(Math.round(p.trending_score || 0)) + '/day';
+            secondaryLabel = 'Views';
+            secondaryValue = fmt(p.metrics?.views || 0);
+        } else if (isViral) {
+            const ratio = p.accel_ratio || 0;
+            primaryValue = ratio >= 2 ? ratio.toFixed(1) + 'x' : ratio.toFixed(2) + 'x';
+            secondaryLabel = 'Momentum';
+            secondaryValue = '+' + fmt(Math.round(p.trending_score || 0)) + '/day';
+        } else {
+            primaryValue = fmt(p.metrics?.[metric] || p.sort_value || 0);
+            secondaryLabel = metric === 'reach' ? 'Views' : 'Reach';
+            secondaryValue = fmt(p.metrics?.[metric === 'reach' ? 'views' : 'reach'] || 0);
+        }
+        return `
+            <div class="top-post" onclick="showPostDetail('${p.media_id}')">
+                <div style="position:relative;">
+                    <img src="/thumb/${p.media_id}" alt="" loading="lazy"
+                         onerror="this.style.display='none'">
+                    ${p.is_trial ? '<span class="trial-badge">Trial</span>' : ''}
+                    ${p.promote ? `<span class="promote-badge" style="top:${p.is_trial ? '28px' : '6px'}; left:6px;">Promote<button class="promote-dismiss" onclick="event.stopPropagation(); dismissPromote('${p.media_id}', this)">&times;</button></span>` : p.dismissed ? `<span style="position:absolute; top:${p.is_trial ? '28px' : '6px'}; left:6px; background:#9e9e9e; color:white; font-size:10px; font-weight:600; padding:2px 6px; border-radius:4px;">Dismissed</span>` : ''}
+                </div>
+                <div class="post-stats">
+                    <div class="stat-row"><span class="stat-label">${metricLabel}</span><span style="${isHot ? 'color:#ff6b35; font-weight:600;' : isViral ? 'color:#c026d3; font-weight:600;' : ''}">${primaryValue}</span></div>
+                    <div class="stat-row"><span class="stat-label">${secondaryLabel}</span><span>${secondaryValue}</span></div>
+                    <div class="stat-row"><span class="stat-label">Date</span><span>${dateStr}</span></div>
+                </div>
+            </div>`;
+    }).join('');
+}
+
+// --- Post Deep Dive ---
+async function showPostDetail(mediaId) {
+    const overlay = document.getElementById('post-overlay');
+    const body = document.getElementById('post-detail-body');
+    body.innerHTML = '<div style="text-align:center; padding:20px;"><div class="spinner"></div></div>';
+    overlay.style.display = 'flex';
+
+    try {
+        const resp = await fetch('/api/insights/media/' + mediaId);
+        const data = await resp.json();
+
+        if (data.status === 'no_data') {
+            body.innerHTML = '<p class="text-muted">No insights available for this post.</p>';
+            return;
+        }
+
+        const t = data.totals || {};
+        const caption = (data.caption || '').substring(0, 100);
+        const posted = data.timestamp ? new Date(data.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+        const trialBadge = data.promote
+            ? '<span class="promote-badge" style="position:static; margin-left:8px;">Promote</span>'
+            : data.dismissed
+            ? '<span style="background:#9e9e9e; color:white; font-size:10px; font-weight:600; padding:2px 6px; border-radius:4px; margin-left:8px;">Dismissed</span>'
+            : data.is_trial
+            ? '<span class="trial-badge" style="position:static; margin-left:8px;">Trial</span>'
+            : '';
+
+        body.innerHTML = `
+            <p style="font-size:13px; color:#555; margin-bottom:12px;">${caption}${caption.length >= 100 ? '...' : ''}</p>
+            <p class="text-muted" style="margin-bottom:16px;">${posted} &bull; ${data.media_product_type || ''}${trialBadge}</p>
+            <div class="metric-grid">
+                <div class="metric-item"><div class="metric-val">${fmt(t.views || 0)}</div><div class="metric-label">Views</div></div>
+                <div class="metric-item"><div class="metric-val">${fmt(t.reach || 0)}</div><div class="metric-label">Reach</div></div>
+                <div class="metric-item"><div class="metric-val">${fmt(t.likes || 0)}</div><div class="metric-label">Likes</div></div>
+                <div class="metric-item"><div class="metric-val">${fmt(t.comments || 0)}</div><div class="metric-label">Comments</div></div>
+                <div class="metric-item"><div class="metric-val">${fmt(t.shares || 0)}</div><div class="metric-label">Shares</div></div>
+                <div class="metric-item"><div class="metric-val">${fmt(t.saved || 0)}</div><div class="metric-label">Saves</div></div>
+            </div>
+            <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap;">
+                ${data.permalink ? `<a href="${data.permalink}" target="_blank" class="btn btn-secondary btn-sm">View on Instagram</a>` : ''}
+                ${data.promote ? `<button class="btn btn-sm" style="background:#f59e0b; color:white;" onclick="dismissPromote('${mediaId}', this, true)">Dismiss Promote</button>` : ''}
+            </div>
+            <div id="media-history-chart-area" style="margin-top:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:13px; font-weight:600; color:#555;">Trends</span>
+                    <div style="display:flex; gap:4px;">
+                        <button class="trend-pill" data-days="7" onclick="filterTrend(7, this)">7d</button>
+                        <button class="trend-pill active" data-days="30" onclick="filterTrend(30, this)">30d</button>
+                        <button class="trend-pill" data-days="90" onclick="filterTrend(90, this)">90d</button>
+                        <button class="trend-pill" data-days="0" onclick="filterTrend(0, this)">All</button>
+                    </div>
+                </div>
+                <h3 style="font-size:14px; color:#555; margin-bottom:4px;">Views & Reach</h3>
+                <canvas id="media-history-chart-top" height="160"></canvas>
+                <h3 style="font-size:14px; color:#555; margin:12px 0 4px;">Likes, Shares & Saves</h3>
+                <canvas id="media-history-chart-bottom" height="160"></canvas>
+                <p class="text-muted" style="font-size:11px; margin-top:4px;">
+                    Trends update every 6 hours. More data points appear over time.
+                </p>
+            </div>
+        `;
+        loadMediaHistory(mediaId);
+    } catch (e) {
+        body.innerHTML = '<p style="color:#c62828;">Failed to load post details.</p>';
+    }
+}
+
+function closePostDetail() {
+    document.getElementById('post-overlay').style.display = 'none';
+}
+
+async function dismissPromote(mediaId, btn, closeDetail) {
+    try {
+        const resp = await fetch('/api/insights/dismiss-promote', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({media_id: mediaId})
+        });
+        if (!resp.ok) throw new Error('Failed');
+        // Replace promote badge with dismissed badge in grid card
+        const card = document.querySelector(`.top-post[onclick*="${mediaId}"]`);
+        if (card) {
+            const badge = card.querySelector('.promote-badge');
+            if (badge) {
+                badge.outerHTML = `<span style="position:absolute; top:${badge.style.top || '6px'}; left:6px; background:#9e9e9e; color:white; font-size:10px; font-weight:600; padding:2px 6px; border-radius:4px;">Dismissed</span>`;
+            }
+        }
+        if (closeDetail) closePostDetail();
+        insightsToast('Promote dismissed');
+    } catch (e) {
+        insightsToast('Failed to dismiss');
+    }
+}
+
+function insightsToast(msg) {
+    let t = document.getElementById('insights-toast');
+    if (!t) {
+        t = document.createElement('div');
+        t.id = 'insights-toast';
+        t.className = 'insights-toast';
+        document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+let mediaHistoryChartTop = null;
+let mediaHistoryChartBottom = null;
+let mediaHistoryData = null;  // cached for filtering
+let currentTrendDays = 30;
+
+async function loadMediaHistory(mediaId) {
+    const area = document.getElementById('media-history-chart-area');
+    try {
+        const resp = await fetch('/api/insights/media/' + mediaId + '/history');
+        const data = await resp.json();
+        if (!data.data || data.data.length === 0) {
+            area.innerHTML = '<p class="text-muted">No trend data yet. Check back in ~12 hours — snapshots are recorded twice daily.</p>';
+            return;
+        }
+        mediaHistoryData = data.data;
+        renderTrendCharts(currentTrendDays);
+    } catch (e) {
+        area.innerHTML = '<p style="color:#c62828;">Failed to load trends.</p>';
+    }
+}
+
+function filterTrend(days, btn) {
+    document.querySelectorAll('.trend-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentTrendDays = days;
+    if (mediaHistoryData) renderTrendCharts(days);
+}
+
+function renderTrendCharts(days) {
+    let items = mediaHistoryData;
+    if (days > 0) {
+        // Filter to last N days
+        const cutoff = new Date();
+        cutoff.setDate(cutoff.getDate() - days);
+        const cutoffStr = cutoff.toISOString().slice(0, 10);
+        items = items.filter(d => d.date.slice(0, 10) >= cutoffStr);
+    }
+
+    if (items.length === 0) {
+        // Fall back to all data if filter is too narrow
+        items = mediaHistoryData;
+    }
+
+    const labels = items.map(d => {
+        const parts = d.date.split(' ');
+        const dt = new Date(parts[0] + 'T00:00:00');
+        const dateStr = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        return parts[1] ? dateStr + ' ' + parts[1] : dateStr;
+    });
+
+    const colors = { views: '#4F8EF7', reach: '#833ab4', likes: '#e74c3c', shares: '#3498db', saved: '#f39c12', comments: '#2ecc71' };
+
+    function buildDatasets(metrics) {
+        return metrics
+            .filter(m => items.some(d => d[m] > 0))
+            .map(m => ({
+                label: m.charAt(0).toUpperCase() + m.slice(1),
+                data: items.map(d => d[m] || 0),
+                borderColor: colors[m],
+                backgroundColor: 'transparent',
+                tension: 0.3,
+                pointRadius: items.length <= 30 ? 2 : 0,
+                borderWidth: 2,
+            }));
+    }
+
+    const chartOpts = {
+        responsive: true,
+        plugins: {
+            legend: { position: 'top', labels: { boxWidth: 10, font: { size: 11 } } },
+            tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + fmt(ctx.raw) } },
+        },
+        scales: {
+            y: { beginAtZero: true, ticks: { callback: v => fmt(v) } },
+            x: { grid: { display: true, color: 'rgba(0,0,0,0.05)' }, ticks: { font: { size: 10 }, maxTicksLimit: 14 } },
+        },
+    };
+
+    if (mediaHistoryChartTop) mediaHistoryChartTop.destroy();
+    const ctxTop = document.getElementById('media-history-chart-top').getContext('2d');
+    mediaHistoryChartTop = new Chart(ctxTop, {
+        type: 'line',
+        data: { labels, datasets: buildDatasets(['views', 'reach']) },
+        options: chartOpts,
+    });
+
+    if (mediaHistoryChartBottom) mediaHistoryChartBottom.destroy();
+    const ctxBottom = document.getElementById('media-history-chart-bottom').getContext('2d');
+    mediaHistoryChartBottom = new Chart(ctxBottom, {
+        type: 'line',
+        data: { labels, datasets: buildDatasets(['likes', 'shares', 'saved', 'comments']) },
+        options: chartOpts,
+    });
+}
+
+// --- Follower Growth Chart ---
+// Bars: 'net' (one bar per day, the default) or 'split' (followed and unfollowed)
+let followersView = 'net';
+try { followersView = localStorage.getItem('followersView') === 'split' ? 'split' : 'net'; } catch (e) {}
+
+function setFollowersView(view) {
+    followersView = view === 'split' ? 'split' : 'net';
+    try { localStorage.setItem('followersView', followersView); } catch (e) {}
+    loadFollowers();
+}
+
+async function loadFollowers() {
+    try {
+        const resp = await fetch('/api/insights/followers?period=' + currentPeriod);
+        const data = await resp.json();
+
+        if (!data.data || data.data.length === 0) return;
+
+        // Show current total
+        if (data.current_total) {
+            document.getElementById('followers-current').textContent =
+                'Current: ' + data.current_total.toLocaleString() + ' followers';
+        }
+
+        const labels = data.data.map(d => {
+            const dt = new Date(d.date + 'T00:00:00');
+            return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        });
+
+        const totalValues = data.data.map(d => d.total);
+        // net_based: the server has follows and unfollows per day. Otherwise it
+        // only has Instagram's older "new followers" number (no unfollows).
+        const netBased = !!data.net_based;
+        const dailyGains = data.data.map(d => netBased ? d.follows : d.new_followers);
+        const dailyLost = data.data.map(d => netBased ? -d.unfollows : 0);
+        const dailyNet = data.data.map(d => netBased ? d.net : d.new_followers);
+        const avgDaily = dailyNet.length > 0 ? Math.round(dailyNet.reduce((a, b) => a + b, 0) / dailyNet.length) : 0;
+        const showSplit = netBased && followersView === 'split';
+        const viewBox = document.getElementById('followers-view');
+        viewBox.style.display = netBased ? 'flex' : 'none';
+        viewBox.querySelectorAll('button').forEach(btn => {
+            const on = btn.dataset.view === followersView;
+            btn.className = 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-secondary');
+        });
+        const lineNote = ' Line = total followers, worked back from today using the net (measured daily since the bot started). The last day or two fill in late.';
+        document.getElementById('followers-note').textContent = !netBased
+            ? 'Line = total followers. Bars = daily new followers (24-48h delay from Instagram).'
+            : showSplit
+                ? 'Green = followed, red = unfollowed or left Instagram.' + lineNote
+                : 'Bars = net change per day: followed minus unfollowed (red when more left than joined).' + lineNote;
+
+        if (followersChart) followersChart.destroy();
+        const ctx = document.getElementById('followers-chart').getContext('2d');
+        const gradient = ctx.createLinearGradient(0, 0, 0, 220);
+        gradient.addColorStop(0, 'rgba(131, 58, 180, 0.15)');
+        gradient.addColorStop(1, 'rgba(131, 58, 180, 0)');
+
+        followersChart = new Chart(ctx, {
+            data: {
+                labels,
+                datasets: [
+                    {
+                        type: 'line',
+                        label: 'Total Followers',
+                        data: totalValues,
+                        borderColor: '#833ab4',
+                        backgroundColor: gradient,
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 0,
+                        pointHitRadius: 10,
+                        yAxisID: 'y',
+                        order: 1,
+                    },
+                    {
+                        type: 'bar',
+                        label: !netBased ? 'Daily New' : (showSplit ? 'Followed' : 'Net change'),
+                        data: (netBased && !showSplit) ? dailyNet : dailyGains,
+                        backgroundColor: (netBased && !showSplit)
+                            ? dailyNet.map(v => v >= 0 ? 'rgba(46, 125, 50, 0.5)' : 'rgba(198, 40, 40, 0.5)')
+                            : 'rgba(46, 125, 50, 0.5)',
+                        borderRadius: 3,
+                        yAxisID: 'y1',
+                        stack: 'days',
+                        order: 2,
+                    },
+                    ...(showSplit ? [{
+                        type: 'bar',
+                        label: 'Unfollowed',
+                        data: dailyLost,
+                        backgroundColor: 'rgba(198, 40, 40, 0.5)',
+                        borderRadius: 3,
+                        yAxisID: 'y1',
+                        stack: 'days',
+                        order: 2,
+                    }] : []),
+                    {
+                        type: 'line',
+                        label: (netBased ? 'Avg net/day (' : 'Avg/day (') + (avgDaily >= 0 ? '+' : '') + fmt(avgDaily) + ')',
+                        data: Array(labels.length).fill(avgDaily),
+                        borderColor: 'rgba(46, 125, 50, 0.7)',
+                        borderDash: [6, 4],
+                        borderWidth: 1.5,
+                        pointRadius: 0,
+                        pointHitRadius: 8,
+                        fill: false,
+                        yAxisID: 'y1',
+                        order: 0,
+                    },
+                ]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: true, position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => {
+                                if (ctx.dataset.borderDash) return 'Avg: ' + (ctx.raw >= 0 ? '+' : '') + fmt(ctx.raw) + '/day';
+                                if (ctx.dataset.type === 'line') return fmt(ctx.raw) + ' total';
+                                if (netBased && !showSplit) {
+                                    const d = data.data[ctx.dataIndex];
+                                    return (ctx.raw >= 0 ? '+' : '') + fmt(ctx.raw) + ' net (' + fmt(d.follows) + ' followed, ' + fmt(d.unfollows) + ' unfollowed)';
+                                }
+                                if (ctx.raw < 0) return fmt(ctx.raw) + ' unfollowed (net ' + (dailyNet[ctx.dataIndex] >= 0 ? '+' : '') + fmt(dailyNet[ctx.dataIndex]) + ')';
+                                return '+' + fmt(ctx.raw) + (netBased ? ' followed' : ' new');
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        position: 'left',
+                        ticks: { callback: v => fmt(v) },
+                        grid: { drawOnChartArea: true },
+                    },
+                    y1: {
+                        position: 'right',
+                        stacked: true,
+                        ticks: { callback: v => (v > 0 ? '+' : '') + fmt(v) },
+                        grid: { drawOnChartArea: false },
+                        beginAtZero: true,
+                    },
+                    x: { stacked: true, grid: { display: false } }
+                }
+            }
+        });
+
+        // Render reel-gains correlation table
+        const gains = data.reel_gains || [];
+        const container = document.getElementById('reel-gains-list');
+        if (gains.length === 0) {
+            container.innerHTML = '<p class="text-muted">No data yet.</p>';
+        } else {
+            container.innerHTML = gains.map(r => {
+                const dt = new Date(r.date + 'T00:00:00');
+                const dateStr = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                return `<div class="reel-gain-row" onclick="showPostDetail('${r.media_id}')" style="cursor:pointer;">
+                    <img src="${r.thumbnail || ''}" alt="" class="reel-gain-thumb" onerror="this.style.display='none'">
+                    <div class="reel-gain-info">
+                        <div class="reel-gain-caption">${r.caption || '(no caption)'}${r.caption && r.caption.length >= 60 ? '...' : ''}</div>
+                        <div class="text-muted" style="font-size:11px;">${dateStr} &bull; ${fmt(r.likes)} likes &bull; ${fmt(r.comments)} comments</div>
+                    </div>
+                    <div class="reel-gain-count">
+                        <span style="color:${r.new_followers > 0 ? '#2e7d32' : '#888'}; font-weight:700;">+${fmt(r.new_followers)}</span>
+                        <div class="text-muted" style="font-size:10px;">followers</div>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+    } catch (e) {
+        console.error('Failed to load followers:', e);
+    }
+}
+
+// --- Audience Demographics ---
+async function loadAudience(breakdown = 'age') {
+    try {
+        const resp = await fetch('/api/insights/audience?breakdown=' + breakdown);
+        const data = await resp.json();
+        const container = document.getElementById('audience-content');
+
+        if (!data.data || data.data.length === 0) {
+            container.innerHTML = '<p class="text-muted">No audience data yet.</p>';
+            return;
+        }
+
+        const items = data.data;
+        const maxVal = Math.max(...items.map(d => d.value));
+
+        const countryNames = {
+            US:'United States',IN:'India',NG:'Nigeria',GB:'United Kingdom',ZA:'South Africa',
+            ID:'Indonesia',CA:'Canada',TZ:'Tanzania',EG:'Egypt',MY:'Malaysia',PH:'Philippines',
+            KE:'Kenya',PK:'Pakistan',AU:'Australia',GH:'Ghana',BD:'Bangladesh',DE:'Germany',
+            BR:'Brazil',FR:'France',MX:'Mexico',IT:'Italy',ES:'Spain',NL:'Netherlands',
+            TR:'Turkey',SA:'Saudi Arabia',AE:'UAE',RU:'Russia',JP:'Japan',KR:'South Korea',
+            SE:'Sweden',NO:'Norway',FI:'Finland',DK:'Denmark',BE:'Belgium',CH:'Switzerland',
+            AT:'Austria',PL:'Poland',PT:'Portugal',IE:'Ireland',NZ:'New Zealand',SG:'Singapore',
+            HK:'Hong Kong',TH:'Thailand',VN:'Vietnam',CO:'Colombia',AR:'Argentina',CL:'Chile',
+            PE:'Peru',IL:'Israel',JO:'Jordan',LB:'Lebanon',MA:'Morocco',TN:'Tunisia',
+            UG:'Uganda',ZW:'Zimbabwe',ET:'Ethiopia',CM:'Cameroon',CI:'Ivory Coast',
+            SN:'Senegal',JM:'Jamaica',TT:'Trinidad',DO:'Dominican Republic',GT:'Guatemala',
+            RO:'Romania',UA:'Ukraine',CZ:'Czechia',HU:'Hungary',GR:'Greece',HR:'Croatia',
+            RS:'Serbia',BG:'Bulgaria',SK:'Slovakia',LT:'Lithuania',LV:'Latvia',EE:'Estonia',
+        };
+
+        if (breakdown === 'city' || breakdown === 'country') {
+            // Top 10 list
+            const top = items.slice(0, 10);
+            const total = items.reduce((s, d) => s + d.value, 0);
+            container.innerHTML = top.map((d, i) => {
+                const label = breakdown === 'country' ? (countryNames[d.dimension] || d.dimension) : d.dimension;
+                const pct = total > 0 ? (d.value / total * 100).toFixed(1) : 0;
+                return `<div class="bar-row">
+                    <div class="bar-label">${i + 1}. ${label}</div>
+                    <div class="bar-track">
+                        <div class="bar-fill" style="width:${maxVal > 0 ? d.value / maxVal * 100 : 0}%; background:#833ab4;"></div>
+                        <div class="bar-value">${pct}%</div>
+                    </div>
+                </div>`;
+            }).join('');
+        } else {
+            // Horizontal bars for age/gender
+            const total = items.reduce((s, d) => s + d.value, 0);
+            const colors = breakdown === 'gender'
+                ? { F: '#e91e63', M: '#2196f3', U: '#9e9e9e' }
+                : {};
+            const labels = breakdown === 'gender'
+                ? { F: 'Women', M: 'Men', U: 'Other' }
+                : {};
+            container.innerHTML = items.map(d => {
+                const pct = total > 0 ? (d.value / total * 100).toFixed(1) : 0;
+                const color = colors[d.dimension] || '#833ab4';
+                const label = labels[d.dimension] || d.dimension;
+                return `<div class="bar-row">
+                    <div class="bar-label">${label}</div>
+                    <div class="bar-track">
+                        <div class="bar-fill" style="width:${pct}%; background:${color};"></div>
+                        <div class="bar-value">${pct}% (${fmt(d.value)})</div>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+    } catch (e) {
+        console.error('Failed to load audience:', e);
+    }
+}
+
+// --- Initial Load ---
+loadOverview();
+loadTopPosts();
+loadFollowers();
+loadAudience('age');
+
+// Update cache age display
+{% if cache_age is not none %}
+const cacheMin = Math.round({{ cache_age }} / 60);
+document.getElementById('cache-age').textContent = cacheMin < 60
+    ? 'Updated ' + cacheMin + 'm ago'
+    : 'Updated ' + Math.round(cacheMin / 60) + 'h ago';
+{% endif %}
+</script>
+{% endblock %}

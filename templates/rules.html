@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Keyword Rules</h1>
+<p class="text-muted mb-8">The bot auto-detects CTA keywords in your captions (like "Comment TONIGHT") and replies with a random variant below.</p>
+
+<!-- Detected keywords -->
+{% if detected_keywords %}
+<div class="card" style="border-left:4px solid #833ab4;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong>{{ detected_keywords | length }} keywords auto-detected</strong>
+        <span class="text-muted" style="font-size:12px;">across {{ total_reels }} reels</span>
+    </div>
+    <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:6px;">
+        {% for kw in detected_keywords %}
+        <span class="badge badge-keyword" style="font-size:13px; padding:4px 10px;">
+            {{ kw }}
+            {% if keyword_reel_counts.get(kw, 0) > 0 %}
+            <span style="opacity:0.6; font-weight:400;">({{ keyword_reel_counts[kw] }})</span>
+            {% endif %}
+        </span>
+        {% endfor %}
+    </div>
+    <p class="text-muted" style="font-size:11px; margin-top:8px;">Numbers show how many reels use each keyword. Override replies for specific reels in <a href="{{ url_for('reels') }}">Content</a>.</p>
+</div>
+{% else %}
+<div class="card">
+    <p class="text-muted" style="text-align:center;">No CTA keywords detected yet. Post reels with captions like 'Comment "TONIGHT" and I'll send you...' and sync your content.</p>
+</div>
+{% endif %}
+
+<!-- Global reply variants -->
+<div class="card">
+    <h2>Reply Variants</h2>
+    <p class="text-muted mb-8" style="font-size:12px;">When someone comments a detected keyword, the bot randomly picks one of these replies. This keeps it looking natural.</p>
+
+    <form method="POST" action="{{ url_for('save_keyword_replies') }}">
+        <div id="variants-container">
+            {% for r in keyword_replies %}
+            <div class="variant-item">
+                <input type="checkbox" checked onchange="syncVariant(this)">
+                <textarea class="variant-text" name="replies" rows="1" oninput="autoResize(this)">{{ r }}</textarea>
+                <button type="button" class="remove-variant" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div style="margin-top:10px; display:flex; gap:8px;">
+            {% if not read_only %}
+            <button type="button" class="btn btn-sm btn-primary" id="generate-btn" onclick="generateVariants()">
+                Generate Suggestions
+            </button>
+            {% endif %}
+            <button type="button" class="btn btn-sm btn-secondary" onclick="addCustomVariant()">
+                + Add Custom
+            </button>
+        </div>
+        <p id="generate-status" class="text-muted" style="font-size:12px; margin-top:6px; display:none;"></p>
+
+        <button type="submit" class="btn btn-primary mt-16" style="width:100%;">Save Reply Variants</button>
+    </form>
+</div>
+
+<style>
+.variant-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    background: #fafafa;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    margin-bottom: 6px;
+}
+.variant-item input[type="checkbox"] {
+    width: 18px; height: 18px;
+    accent-color: #833ab4;
+    margin-top: 2px; flex-shrink: 0;
+}
+.variant-item .variant-text {
+    flex: 1; font-size: 13px; line-height: 1.4; color: #333;
+    border: none; background: transparent; resize: none;
+    font-family: inherit; padding: 0; min-height: 20px; overflow: hidden;
+}
+.variant-item .variant-text:focus {
+    outline: none; background: white; padding: 4px 6px;
+    border-radius: 4px; box-shadow: 0 0 0 1px #833ab4;
+}
+.variant-item .remove-variant {
+    background: none; border: none; color: #ccc;
+    font-size: 16px; cursor: pointer; padding: 0; line-height: 1; flex-shrink: 0;
+}
+.variant-item .remove-variant:hover { color: #e74c3c; }
+#generate-btn.loading { opacity: 0.6; pointer-events: none; }
+</style>
+
+<script>
+function syncVariant(cb) {
+    const ta = cb.parentElement.querySelector('textarea');
+    if (cb.checked) { ta.name = 'replies'; }
+    else { ta.name = ''; }
+}
+
+function autoResize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+
+function addCustomVariant() {
+    const container = document.getElementById('variants-container');
+    const div = document.createElement('div');
+    div.className = 'variant-item';
+    div.innerHTML = `
+        <input type="checkbox" checked onchange="syncVariant(this)">
+        <textarea class="variant-text" name="replies" rows="1" oninput="autoResize(this)" placeholder="Type your reply variant..."></textarea>
+        <button type="button" class="remove-variant" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+    `;
+    container.appendChild(div);
+    div.querySelector('.variant-text').focus();
+}
+
+async function generateVariants() {
+    const btn = document.getElementById('generate-btn');
+    const status = document.getElementById('generate-status');
+    btn.classList.add('loading');
+    btn.textContent = 'Generating...';
+    status.style.display = 'block';
+    status.textContent = "Asking AI for reply suggestions in your account's style...";
+
+    try {
+        const resp = await fetch('/api/generate-variants', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ keywords: ['CTA keyword'] }),
+        });
+        const data = await resp.json();
+        if (data.variants && data.variants.length) {
+            for (const v of data.variants) {
+                const container = document.getElementById('variants-container');
+                const div = document.createElement('div');
+                div.className = 'variant-item';
+                div.innerHTML = `
+                    <input type="checkbox" checked onchange="syncVariant(this)">
+                    <textarea class="variant-text" name="replies" rows="1" oninput="autoResize(this)">${v}</textarea>
+                    <button type="button" class="remove-variant" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+                `;
+                container.appendChild(div);
+                autoResize(div.querySelector('.variant-text'));
+            }
+            status.textContent = `Generated ${data.variants.length} suggestions! Edit or uncheck any.`;
+        } else {
+            status.textContent = data.error || 'No suggestions generated.';
+        }
+    } catch (e) { status.textContent = 'Failed to generate.'; }
+    btn.classList.remove('loading');
+    btn.textContent = 'Generate More';
+}
+
+// Auto-resize existing textareas on load
+document.querySelectorAll('.variant-text').forEach(autoResize);
+</script>
+{% endblock %}

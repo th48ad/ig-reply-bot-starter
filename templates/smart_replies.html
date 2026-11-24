@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Smart Replies</h1>
+<p class="text-muted mb-8">AI-powered replies for comments that don't match keyword rules. Powered by OpenAI.</p>
+
+<form method="POST" action="{{ url_for('save_smart_replies') }}">
+    <div class="card">
+        <h2>Status</h2>
+        <label style="display:flex; align-items:center; gap:8px; margin:8px 0; cursor:pointer;">
+            <input type="checkbox" name="enabled" {{ 'checked' if ai_config.enabled }}
+                   style="width:18px; height:18px; accent-color:#833ab4;">
+            <span style="font-size:14px; font-weight:500;">Enable Smart Replies</span>
+        </label>
+        <p class="text-muted" style="font-size:12px;">
+            When enabled, comments that don't match any keyword rule will get an AI-generated reply
+            in the voice described under Persona below.
+        </p>
+    </div>
+
+    <div class="card" id="persona">
+        <h2>Persona</h2>
+        <p class="text-muted mb-8" style="font-size:12px;">
+            Who the AI is replying as. These fill the <code>{creator_name}</code>, <code>{niche}</code>,
+            <code>{voice}</code>… placeholders in the prompts below. Empty fields use the generic default shown.
+        </p>
+        {% set labels = {
+            'creator_name': 'Creator name',
+            'handle': 'Instagram username (without @)',
+            'niche': 'What the account is about ("X is …")',
+            'voice': 'Voice / tone',
+            'audience': 'Audience',
+            'partner_name': 'Partner or co-host who appears in the content (optional)',
+            'partner_role': 'Their role, e.g. "her husband", "his co-host" (optional)',
+            'friend_languages': 'Languages friends often comment in (optional)'} %}
+        {% for key, label in labels.items() %}
+        <label>{{ label }}
+            <input type="text" name="persona_{{ key }}" value="{{ persona.get(key, '') }}" placeholder="{{ persona_defaults[key] }}">
+        </label>
+        {% endfor %}
+    </div>
+
+    <div class="card">
+        <h2>Guardrails</h2>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div>
+                <label>Max Smart Replies per post, every 20 seconds
+                    <input type="number" name="max_per_reel" value="{{ ai_config.max_per_reel_per_poll }}" min="1" max="20">
+                </label>
+                <span class="text-muted" style="font-size:11px;">More comments than this wait their turn; none are skipped</span>
+            </div>
+            <div></div>
+            <div>
+                <label>Min delay before a Smart Reply (seconds)
+                    <input type="number" name="delay_min" value="{{ ai_config.delay_min_seconds }}" min="5" max="300">
+                </label>
+            </div>
+            <div>
+                <label>Max delay before a Smart Reply (seconds)
+                    <input type="number" name="delay_max" value="{{ ai_config.delay_max_seconds }}" min="10" max="600">
+                </label>
+            </div>
+        </div>
+        <p class="text-muted mt-16" style="font-size:12px;">
+            These apply to Smart Replies only. Keyword replies and DMs are sent immediately, with no delay.
+            <br>A random delay between min and max is added before each Smart Reply so it feels natural.
+            <br>Each person gets one Smart Reply per post. Every comment is checked by moderation, including the ones that wait.
+        </p>
+    </div>
+
+    <div class="card">
+        <h2>Auto-skip rules</h2>
+        <p class="text-muted mb-8" style="font-size:12px;">The AI will automatically skip these types of comments:</p>
+        <ul style="font-size:13px; color:#555; padding-left:20px; line-height:1.8;">
+            <li>Emoji-only comments — <em>not skipped, AI will reply warmly</em></li>
+            <li>Single character or punctuation-only</li>
+            <li>Rude or negative comments (AI returns NO REPLY)</li>
+            <li>Comments from your own account</li>
+            <li>Replies to other comments (only top-level comments are answered)</li>
+            <li>Comments already replied to (by bot or manually)</li>
+            <li><strong>Users who already received a Smart Reply on that post</strong></li>
+        </ul>
+    </div>
+
+    <div class="card">
+        <h2>Skip List</h2>
+        <p class="text-muted mb-8" style="font-size:12px;">Usernames the AI will never reply to (spam accounts, bots, etc.)</p>
+        <label>Usernames (comma-separated, without @)
+            <input type="text" name="skip_users" value="{{ ai_config.get('skip_users', []) | join(', ') }}" placeholder="e.g. local_news_page, spam_bot_123">
+        </label>
+    </div>
+
+    <div class="card">
+        <h2>Friends List</h2>
+        <p class="text-muted mb-8" style="font-size:12px;">
+            Friends get warmer, more personal AI replies — no engagement questions, just genuine appreciation.
+            <br>The AI adapts to their language and matches their energy.
+        </p>
+        <label>Friend usernames (comma-separated, without @)
+            <textarea name="friends_list" rows="3" placeholder="e.g. best_friend, my_sister, fellow_creator">{{ ai_config.get('friends_list', []) | join(', ') }}</textarea>
+        </label>
+        <p class="text-muted" style="font-size:11px; margin-top:4px;">{{ ai_config.get('friends_list', []) | length }} friends configured</p>
+
+        <label style="margin-top:16px;">Friends AI Prompt
+            <textarea name="friends_prompt" style="min-height:200px; font-size:12px; font-family:monospace; line-height:1.4;">{{ ai_config.get('friends_prompt', default_friends_prompt) }}</textarea>
+        </label>
+        <p class="text-muted" style="font-size:11px; margin-top:4px;">This shapes how the AI replies to friends. Keep it warm, personal, no engagement questions.</p>
+    </div>
+
+    <div class="card">
+        <h2>AI Personality</h2>
+        <p class="text-muted mb-8" style="font-size:12px;">
+            This is the prompt that tells the AI how to sound like you. Placeholders like
+            <code>{creator_name}</code> are filled from the Persona card.
+            Edit carefully — this shapes every reply. Empty it and save to go back to the default.
+        </p>
+        <label>System Prompt
+            <textarea name="system_prompt" style="min-height:300px; font-size:12px; font-family:monospace; line-height:1.4;">{{ ai_config.get('system_prompt', default_prompt) }}</textarea>
+        </label>
+    </div>
+
+    <div class="card">
+        <h2>Moderation</h2>
+        <p class="text-muted mb-8" style="font-size:12px;">
+            Before any Smart Reply, every comment is classified SAFE (reply), SKIP (no reply) or DELETE
+            (the comment is deleted from Instagram). If the AI call fails, everything is treated as SAFE:
+            nothing is ever deleted while OpenAI is down. Empty it and save to go back to the default.
+        </p>
+        <label>Moderation Prompt
+            <textarea name="moderation_prompt" style="min-height:300px; font-size:12px; font-family:monospace; line-height:1.4;">{{ ai_config.get('moderation_prompt', default_moderation_prompt) }}</textarea>
+        </label>
+    </div>
+
+    <button type="submit" class="btn btn-primary" style="width:100%; margin-top:8px;">Save Settings</button>
+</form>
+
+{% if recent_ai %}
+<div class="card" style="margin-top:16px;">
+    <h2>Recent AI Replies</h2>
+    <div style="max-height:400px; overflow-y:auto;">
+        {% for r in recent_ai %}
+        <div style="padding:10px; border-bottom:1px solid #f0f0f0;">
+            <div style="display:flex; justify-content:space-between;">
+                <a href="https://instagram.com/{{ r.username }}" target="_blank" style="color:#833ab4; text-decoration:none; font-weight:600; font-size:13px;">@{{ r.username }}</a>
+                <span style="color:#999; font-size:11px;">{{ r.time[5:16] }}</span>
+            </div>
+            <div style="font-size:13px; color:#333; margin:4px 0;">"{{ r.comment[:80] }}"</div>
+            <div style="font-size:12px; color:#2ecc71;">→ {{ r.reply[:80] }}</div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<style>
+@media (max-width: 600px) {
+    div[style*="grid-template-columns:1fr 1fr"] {
+        grid-template-columns: 1fr !important;
+    }
+}
+</style>
+{% endblock %}

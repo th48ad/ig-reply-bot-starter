@@ -1,0 +1,636 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Content</h1>
+<p class="text-muted mb-8">
+    Browse and manage your content.{% if not read_only %} Smart Replies apply to all recent posts automatically.{% endif %}
+    <br>Toggle the switch to enable keyword-based auto-replies on specific items.
+</p>
+
+{% if error %}
+<div class="flash error">
+    Could not fetch media: {{ error }}<br>
+    Make sure your API credentials are configured in <a href="{{ url_for('settings') }}">Settings</a>.
+</div>
+{% endif %}
+
+<!-- Sticky toolbar -->
+<div class="reels-toolbar">
+    <div class="toolbar-modes">
+        <label class="mode-pill"><input type="radio" name="filter" value="all" checked onchange="filterReels('all')"><span>All</span></label>
+        <label class="mode-pill"><input type="radio" name="filter" value="reels" onchange="filterReels('reels')"><span>Reels</span></label>
+        <label class="mode-pill"><input type="radio" name="filter" value="posts" onchange="filterReels('posts')"><span>Posts</span></label>
+        <label class="mode-pill"><input type="radio" name="filter" value="carousels" onchange="filterReels('carousels')"><span>Carousels</span></label>
+        <label class="mode-pill"><input type="radio" name="filter" value="trial" onchange="filterReels('trial')"><span>Trial</span></label>
+        <label class="mode-pill"><input type="radio" name="filter" value="enabled" onchange="filterReels('enabled')"><span>Enabled</span></label>
+        <label class="mode-pill"><input type="radio" name="filter" value="archived" onchange="filterReels('archived')"><span>Archived</span></label>
+    </div>
+    <div class="toolbar-row2">
+        <input type="text" id="search-input" placeholder="Search captions..."
+               oninput="searchReels(this.value)" class="toolbar-search">
+        <button class="btn btn-sm btn-secondary" id="sort-btn" onclick="toggleSort()" style="font-size:11px;padding:4px 8px;white-space:nowrap;">
+            Newest &#x25BC;
+        </button>
+        <button class="btn btn-sm btn-secondary" id="sync-btn" onclick="syncMedia()" style="font-size:11px;padding:4px 8px;white-space:nowrap;">
+            &#x21bb; Sync
+        </button>
+    </div>
+    <div class="toolbar-status">
+        <span class="selected-count" id="enabled-count">{{ enabled_count }} enabled</span>
+        {% if cache_info and cache_info.count %}
+        <span class="text-muted" id="cache-info" style="font-size:11px;">{{ cache_info.count }} cached</span>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Scrollable reel list -->
+<div class="reels-scroll-container">
+    {% for reel in reels %}
+    <div class="reel-tile {{ 'enabled' if reel.enabled }}" data-type="{{ reel.type }}" data-enabled="{{ 'true' if reel.enabled else 'false' }}">
+        <!-- Toggle switch -->
+        <label class="toggle-switch" onclick="event.stopPropagation();">
+            <input type="checkbox" {{ 'checked' if reel.enabled }}
+                   onchange="toggleReel('{{ reel.id }}', this)">
+            <span class="toggle-slider"></span>
+        </label>
+
+        {% if reel.thumbnail %}
+        <img src="{{ reel.thumbnail }}" alt="Thumbnail" loading="lazy"
+             class="reel-thumb-img"
+             onclick="window.location='{{ url_for('reel_config', media_id=reel.id) }}'">
+        {% else %}
+        <div class="no-thumb" onclick="window.location='{{ url_for('reel_config', media_id=reel.id) }}'">No preview</div>
+        {% endif %}
+
+        <div class="reel-details" onclick="window.location='{{ url_for('reel_config', media_id=reel.id) }}'">
+            <div class="reel-caption">{{ reel.caption }}</div>
+            <div class="reel-meta">
+                {{ reel.timestamp[:10] }}
+                {% if reel.source == 'auto' %}
+                <span class="badge" style="background:#e8daef;color:#6c3483;">Auto: {{ reel.detected_keyword }}</span>
+                {% elif reel.source == 'manual' %}
+                <span class="badge" style="background:#d4e6f1;color:#1a5276;">Manual</span>
+                {% endif %}
+                {% if reel.is_trial %}
+                <span class="badge" style="background:#fff3cd;color:#856404;">Trial</span>
+                {% endif %}
+                {% if reel.managed_externally %}
+                <span class="badge" style="background:#fde68a;color:#92400e;">Managed</span>
+                {% endif %}
+                {% if reel.promote %}
+                <span class="badge" style="background:#f59e0b;color:white;">Promote <button onclick="event.stopPropagation(); dismissPromoteContent('{{ reel.id }}', this)" style="background:rgba(0,0,0,0.3);color:white;border:none;border-radius:50%;width:14px;height:14px;font-size:10px;cursor:pointer;margin-left:3px;padding:0;line-height:12px;">&times;</button></span>
+                {% endif %}
+                <span style="color:#bbb;">{{ reel.likes }} likes &middot; {{ reel.comments }} comments</span>
+                {% if reel.rule_count > 0 %}
+                <span class="badge badge-keyword">{{ reel.rule_count }} rule{{ 's' if reel.rule_count != 1 }}</span>
+                {% endif %}
+                {% if reel.use_global and reel.enabled %}
+                <span class="badge" style="background:#e8f5e9;color:#2e7d32;">+ global</span>
+                {% endif %}
+                {% if reel.permalink %}
+                <a href="{{ reel.permalink }}" target="_blank" onclick="event.stopPropagation();">View</a>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Config arrow -->
+        <a href="{{ url_for('reel_config', media_id=reel.id) }}" class="config-arrow" onclick="event.stopPropagation();">
+            &#9654;
+        </a>
+    </div>
+    {% endfor %}
+
+    {% if not reels and not error %}
+    <p class="text-muted" style="padding:24px; text-align:center;">No media found.</p>
+    {% endif %}
+
+    <div id="load-more" style="text-align:center;padding:16px;display:none;">
+        <div class="loading-spinner"></div>
+        <span class="text-muted">Loading more...</span>
+    </div>
+</div>
+
+<style>
+    .reels-toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: white;
+        border-radius: 12px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .toolbar-modes {
+        display: flex;
+        gap: 3px;
+        background: #f0f0f0;
+        border-radius: 8px;
+        padding: 3px;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    .toolbar-row2 {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+    }
+    .toolbar-search {
+        flex: 1;
+        min-width: 0;
+        padding: 6px 10px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 13px;
+    }
+    .toolbar-status {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 12px;
+    }
+    .mode-pill { margin: 0 !important; cursor: pointer; }
+    .mode-pill input { display: none; }
+    .mode-pill span {
+        display: block;
+        padding: 5px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #666;
+        transition: all 0.2s;
+    }
+    .mode-pill input:checked + span {
+        background: white;
+        color: #833ab4;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .selected-count { font-size: 14px; color: #833ab4; font-weight: 600; }
+
+    .reels-scroll-container {
+        max-height: calc(100vh - 220px);
+        overflow-y: auto;
+        border-radius: 12px;
+        background: white;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .reel-tile {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        border-bottom: 1px solid #f0f0f0;
+        cursor: pointer;
+        transition: background 0.15s;
+        user-select: none;
+        -webkit-user-select: none;
+    }
+    .reel-tile:last-child { border-bottom: none; }
+    .reel-tile:active { background: #f8f0ff; }
+    .reel-tile.enabled { background: #faf5ff; }
+
+    /* Toggle switch */
+    .toggle-switch {
+        position: relative;
+        display: inline-block;
+        width: 42px;
+        height: 24px;
+        flex-shrink: 0;
+        margin: 0 !important;
+        cursor: pointer;
+    }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+        position: absolute;
+        top: 0; left: 0; right: 0; bottom: 0;
+        background: #ccc;
+        border-radius: 24px;
+        transition: 0.2s;
+    }
+    .toggle-slider:before {
+        content: "";
+        position: absolute;
+        height: 18px; width: 18px;
+        left: 3px; bottom: 3px;
+        background: white;
+        border-radius: 50%;
+        transition: 0.2s;
+    }
+    .toggle-switch input:checked + .toggle-slider { background: #833ab4; }
+    .toggle-switch input:checked + .toggle-slider:before { transform: translateX(18px); }
+
+    /* Thumbnail */
+    .reel-thumb-img {
+        width: 72px; height: 96px;
+        object-fit: cover;
+        border-radius: 6px;
+        flex-shrink: 0;
+        border: 2px solid transparent;
+        transition: border-color 0.15s;
+    }
+    .reel-tile.enabled .reel-thumb-img { border-color: #833ab4; }
+    .no-thumb {
+        width: 72px; height: 96px;
+        background: #f0f0f0;
+        border-radius: 6px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #bbb;
+        font-size: 10px;
+        border: 2px solid transparent;
+    }
+
+    .reel-details { flex: 1; min-width: 0; }
+    .reel-tile .reel-caption {
+        font-size: 13px;
+        line-height: 1.3;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .reel-tile .reel-meta {
+        font-size: 11px;
+        color: #999;
+        margin-top: 3px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+    .reel-tile .reel-meta a { color: #833ab4; text-decoration: none; }
+
+    .config-arrow {
+        color: #ccc;
+        font-size: 14px;
+        text-decoration: none;
+        flex-shrink: 0;
+        padding: 8px;
+    }
+    .config-arrow:hover { color: #833ab4; }
+
+    .loading-spinner {
+        display: inline-block;
+        width: 20px; height: 20px;
+        border: 2px solid #ddd;
+        border-top-color: #833ab4;
+        border-radius: 50%;
+        animation: spin 0.6s linear infinite;
+        vertical-align: middle;
+        margin-right: 8px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 600px) {
+        .reel-tile { padding: 8px 10px; gap: 8px; }
+        .reel-thumb-img, .no-thumb { width: 56px; height: 74px; }
+        .toolbar-modes { overflow-x: auto; }
+        .mode-pill span { padding: 4px 8px; font-size: 11px; }
+        .reels-scroll-container { max-height: calc(100vh - 280px); overflow-x: hidden; }
+        .reel-details { overflow: hidden; }
+        .reel-tile .reel-caption { font-size: 12px; }
+        .reel-tile .reel-meta { font-size: 10px; }
+    }
+</style>
+
+<script>
+async function filterReels(mode) {
+    activeFilter = mode;
+    const q = document.getElementById('search-input').value.trim();
+
+    // "all" restores normal paginated view
+    if (mode === 'all' && !q) {
+        if (isSearchMode || isFilterMode) {
+            const container = document.querySelector('.reels-scroll-container');
+            container.innerHTML = '';
+            savedTiles.forEach(t => container.appendChild(t));
+            const loader = document.createElement('div');
+            loader.id = 'load-more';
+            loader.style.cssText = 'text-align:center;padding:16px;display:none;';
+            loader.innerHTML = '<div class="loading-spinner"></div><span class="text-muted">Loading more...</span>';
+            container.appendChild(loader);
+            isSearchMode = false;
+            isFilterMode = false;
+        }
+        document.querySelectorAll('.reel-tile').forEach(tile => tile.style.display = '');
+        return;
+    }
+
+    // "enabled" — server-side filter to catch enabled reels not in first 50
+    if (mode === 'enabled') {
+        if (!isSearchMode && !isFilterMode) {
+            savedTiles = Array.from(document.querySelectorAll('.reels-scroll-container .reel-tile'));
+        }
+        isFilterMode = true;
+        isSearchMode = false;
+
+        const container = document.querySelector('.reels-scroll-container');
+        container.innerHTML = '<div style="text-align:center;padding:24px;"><div class="loading-spinner"></div> Loading...</div>';
+
+        try {
+            const resp = await fetch(`/api/reels?type=enabled&sort=${sortOrder}`);
+            const data = await resp.json();
+            container.innerHTML = '';
+            if (data.reels.length === 0) {
+                container.innerHTML = '<p class="text-muted" style="padding:24px;text-align:center;">No enabled content.</p>';
+            } else {
+                data.reels.forEach(reel => container.appendChild(createReelTile(reel)));
+            }
+        } catch (err) {
+            container.innerHTML = '<p class="text-muted" style="padding:24px;text-align:center;">Failed to load.</p>';
+        }
+        return;
+    }
+
+    // Server-side filter for type-specific tabs
+    if (!isSearchMode && !isFilterMode) {
+        savedTiles = Array.from(document.querySelectorAll('.reels-scroll-container .reel-tile'));
+    }
+    isFilterMode = true;
+    isSearchMode = false;
+
+    const container = document.querySelector('.reels-scroll-container');
+    container.innerHTML = '<div style="text-align:center;padding:24px;"><div class="loading-spinner"></div> Loading...</div>';
+
+    try {
+        let url = `/api/reels?type=${mode}&sort=${sortOrder}`;
+        if (q) url += `&search=${encodeURIComponent(q)}`;
+        const resp = await fetch(url);
+        const data = await resp.json();
+        container.innerHTML = '';
+
+        if (data.reels.length === 0) {
+            container.innerHTML = '<p class="text-muted" style="padding:24px;text-align:center;">No matches found.</p>';
+            return;
+        }
+
+        data.reels.forEach(reel => container.appendChild(createReelTile(reel)));
+    } catch (err) {
+        container.innerHTML = '<p class="text-muted" style="padding:24px;text-align:center;">Failed to load.</p>';
+    }
+}
+
+async function toggleReel(mediaId, checkbox) {
+    const tile = checkbox.closest('.reel-tile');
+    try {
+        const resp = await fetch(`/reels/${mediaId}/toggle`, { method: 'POST' });
+        const data = await resp.json();
+        if (data.error) {
+            alert(data.error);
+            checkbox.checked = false;
+            return;
+        }
+        tile.classList.toggle('enabled', data.enabled);
+        tile.dataset.enabled = data.enabled ? 'true' : 'false';
+        checkbox.checked = data.enabled;
+        updateEnabledCount();
+    } catch (err) {
+        checkbox.checked = !checkbox.checked;
+    }
+}
+
+function updateEnabledCount() {
+    const count = document.querySelectorAll('.toggle-switch input:checked').length;
+    document.getElementById('enabled-count').textContent = count + ' enabled';
+}
+
+let activeFilter = 'all';
+let isFilterMode = false;
+let sortOrder = 'desc';
+
+function toggleSort() {
+    sortOrder = sortOrder === 'desc' ? 'asc' : 'desc';
+    const btn = document.getElementById('sort-btn');
+    btn.innerHTML = sortOrder === 'desc' ? 'Newest &#x25BC;' : 'Oldest &#x25B2;';
+
+    const q = document.getElementById('search-input').value.trim();
+    if (q || isFilterMode || isSearchMode) {
+        // Re-fetch with new sort
+        if (activeFilter !== 'all' && activeFilter !== 'enabled') {
+            filterReels(activeFilter);
+        } else if (q) {
+            searchReels(q);
+        } else {
+            filterReels(activeFilter);
+        }
+    } else {
+        // Sort the currently visible tiles locally
+        const container = document.querySelector('.reels-scroll-container');
+        const tiles = Array.from(container.querySelectorAll('.reel-tile'));
+        const loader = document.getElementById('load-more');
+        tiles.sort((a, b) => {
+            const dateA = a.querySelector('.reel-meta').textContent.trim().slice(0, 10);
+            const dateB = b.querySelector('.reel-meta').textContent.trim().slice(0, 10);
+            return sortOrder === 'desc' ? dateB.localeCompare(dateA) : dateA.localeCompare(dateB);
+        });
+        tiles.forEach(t => container.insertBefore(t, loader));
+    }
+}
+
+let searchTimer = null;
+let isSearchMode = false;
+let savedTiles = [];
+
+function searchReels(query) {
+    const q = query.trim();
+
+    // Clear previous timer
+    if (searchTimer) clearTimeout(searchTimer);
+
+    if (!q) {
+        // Restore normal view
+        if (isSearchMode) {
+            const container = document.querySelector('.reels-scroll-container');
+            container.innerHTML = '';
+            savedTiles.forEach(t => container.appendChild(t));
+            const loader = document.createElement('div');
+            loader.id = 'load-more';
+            loader.style.cssText = 'text-align:center;padding:16px;display:none;';
+            loader.innerHTML = '<div class="loading-spinner"></div><span class="text-muted">Loading more...</span>';
+            container.appendChild(loader);
+            isSearchMode = false;
+        }
+        // Apply local filter
+        document.querySelectorAll('.reel-tile').forEach(tile => {
+            tile.style.display = filterCheck(tile, activeFilter) ? '' : 'none';
+        });
+        return;
+    }
+
+    // Debounce: wait 400ms after typing stops
+    searchTimer = setTimeout(async () => {
+        // Save current tiles before first search
+        if (!isSearchMode) {
+            savedTiles = Array.from(document.querySelectorAll('.reels-scroll-container .reel-tile'));
+            isSearchMode = true;
+        }
+
+        const container = document.querySelector('.reels-scroll-container');
+        container.innerHTML = '<div style="text-align:center;padding:24px;"><div class="loading-spinner"></div> Searching all posts...</div>';
+
+        try {
+            let url = `/api/reels?search=${encodeURIComponent(q)}&sort=${sortOrder}`;
+            if (activeFilter && activeFilter !== 'all' && activeFilter !== 'enabled') {
+                url += `&type=${activeFilter}`;
+            }
+            const resp = await fetch(url);
+            const data = await resp.json();
+            container.innerHTML = '';
+
+            if (data.reels.length === 0) {
+                container.innerHTML = '<p class="text-muted" style="padding:24px;text-align:center;">No matches found.</p>';
+                return;
+            }
+
+            data.reels.forEach(reel => {
+                const tile = createReelTile(reel);
+                if (filterCheck(tile, activeFilter)) {
+                    container.appendChild(tile);
+                }
+            });
+        } catch (err) {
+            container.innerHTML = '<p class="text-muted" style="padding:24px;text-align:center;">Search failed.</p>';
+        }
+    }, 400);
+}
+
+function filterCheck(tile, mode) {
+    const type = tile.dataset.type;
+    const enabled = tile.dataset.enabled === 'true';
+    if (mode === 'reels') return type === 'VIDEO';
+    if (mode === 'posts') return type === 'IMAGE' || type === 'CAROUSEL_ALBUM';
+    if (mode === 'enabled') return enabled;
+    return true;
+}
+
+// --- Sync ---
+async function syncMedia() {
+    const btn = document.getElementById('sync-btn');
+    btn.disabled = true;
+    btn.innerHTML = '&#x21bb; Syncing...';
+
+    try {
+        const resp = await fetch('/api/sync', { method: 'POST' });
+        const data = await resp.json();
+        if (data.status === 'ok') {
+            const info = document.getElementById('cache-info');
+            if (info) info.textContent = data.count + ' cached';
+            btn.innerHTML = '&#x21bb; Done!';
+            // Reload the page to show fresh data
+            setTimeout(() => window.location.reload(), 500);
+        } else {
+            btn.innerHTML = '&#x21bb; Failed';
+        }
+    } catch (err) {
+        btn.innerHTML = '&#x21bb; Error';
+    } finally {
+        setTimeout(() => {
+            btn.disabled = false;
+            btn.innerHTML = '&#x21bb; Sync';
+        }, 3000);
+    }
+}
+
+// --- Infinite Scroll ---
+let nextCursor = {{ next_cursor | tojson }};
+let loadingMore = false;
+
+function createReelTile(reel) {
+    const tile = document.createElement('div');
+    tile.className = 'reel-tile' + (reel.enabled ? ' enabled' : '');
+    tile.dataset.type = reel.type;
+    tile.dataset.enabled = reel.enabled ? 'true' : 'false';
+
+    const configUrl = `/reels/${reel.id}/config`;
+    const thumb = reel.thumbnail
+        ? `<img src="${reel.thumbnail}" alt="" loading="lazy" class="reel-thumb-img" onclick="window.location='${configUrl}'">`
+        : `<div class="no-thumb" onclick="window.location='${configUrl}'">No preview</div>`;
+
+    tile.innerHTML = `
+        <label class="toggle-switch" onclick="event.stopPropagation();">
+            <input type="checkbox" ${reel.enabled ? 'checked' : ''}
+                   onchange="toggleReel('${reel.id}', this)">
+            <span class="toggle-slider"></span>
+        </label>
+        ${thumb}
+        <div class="reel-details" onclick="window.location='${configUrl}'">
+            <div class="reel-caption">${reel.caption}</div>
+            <div class="reel-meta">
+                ${reel.timestamp.slice(0, 10)}
+                ${reel.source === 'auto' ? `<span class="badge" style="background:#e8daef;color:#6c3483;">Auto: ${reel.detected_keyword}</span>` : ''}
+                ${reel.source === 'manual' ? '<span class="badge" style="background:#d4e6f1;color:#1a5276;">Manual</span>' : ''}
+                ${reel.is_trial ? '<span class="badge" style="background:#fff3cd;color:#856404;">Trial</span>' : ''}
+                ${reel.managed_externally ? '<span class="badge" style="background:#fde68a;color:#92400e;">Managed</span>' : ''}
+                ${reel.promote ? `<span class="badge" style="background:#f59e0b;color:white;">Promote <button onclick="event.stopPropagation(); dismissPromoteContent('${reel.id}', this)" style="background:rgba(0,0,0,0.3);color:white;border:none;border-radius:50%;width:14px;height:14px;font-size:10px;cursor:pointer;margin-left:3px;padding:0;line-height:12px;">&times;</button></span>` : ''}
+                <span style="color:#bbb;">${reel.likes} likes &middot; ${reel.comments} comments</span>
+                ${reel.rule_count > 0 ? `<span class="badge badge-keyword">${reel.rule_count} rule${reel.rule_count !== 1 ? 's' : ''}</span>` : ''}
+                ${reel.permalink ? `<a href="${reel.permalink}" target="_blank" onclick="event.stopPropagation();">View</a>` : ''}
+            </div>
+        </div>
+        <a href="${configUrl}" class="config-arrow" onclick="event.stopPropagation();">&#9654;</a>
+    `;
+    return tile;
+}
+
+async function loadMore() {
+    if (loadingMore || !nextCursor) return;
+    loadingMore = true;
+    const loader = document.getElementById('load-more');
+    loader.style.display = 'block';
+
+    try {
+        const resp = await fetch(`/api/reels?cursor=${encodeURIComponent(nextCursor)}`);
+        const data = await resp.json();
+        const container = document.querySelector('.reels-scroll-container');
+
+        data.reels.forEach(reel => {
+            container.insertBefore(createReelTile(reel), loader);
+        });
+
+        nextCursor = data.next_cursor;
+        updateEnabledCount();
+
+        // Re-apply current filter/search
+        const q = document.getElementById('search-input').value;
+        if (q || activeFilter !== 'all') {
+            searchReels(q);
+        }
+    } catch (err) {
+        console.error('Load more failed:', err);
+    } finally {
+        loadingMore = false;
+        document.getElementById('load-more').style.display = nextCursor ? 'none' : 'none';
+    }
+}
+
+// Trigger load when scrolled near bottom
+const scrollContainer = document.querySelector('.reels-scroll-container');
+scrollContainer.addEventListener('scroll', () => {
+    if (scrollContainer.scrollTop + scrollContainer.clientHeight >= scrollContainer.scrollHeight - 200) {
+        loadMore();
+    }
+});
+
+async function dismissPromoteContent(mediaId, btn) {
+    try {
+        const resp = await fetch('/api/insights/dismiss-promote', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({media_id: mediaId})
+        });
+        if (!resp.ok) throw new Error('Failed');
+        // Remove the promote badge from DOM
+        const badge = btn.closest('.badge');
+        if (badge) badge.remove();
+    } catch (e) {
+        alert('Failed to dismiss promote');
+    }
+}
+</script>
+{% endblock %}

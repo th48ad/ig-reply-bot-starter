@@ -1,0 +1,270 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Settings</h1>
+
+<!-- Connect Instagram (IG Login OAuth) -->
+<div class="card">
+    <h2>Connect Instagram</h2>
+    <p class="text-muted mb-8">Authorize this app to access your Instagram Professional account. Uses Instagram Login with business permissions.</p>
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+        <a href="/auth/instagram" class="btn btn-primary" style="text-decoration:none;">
+            Connect Instagram Account
+        </a>
+        <span class="text-muted" style="font-size:12px;">Permissions: comments, messages, insights</span>
+    </div>
+    {% if config.instagram.access_token and config.instagram.access_token[:4] == 'IGAA' %}
+    <p style="margin-top:10px; font-size:12px; color:#2ecc71; font-weight:500;">
+        Connected via Instagram Login (token active)
+    </p>
+    {% endif %}
+</div>
+
+{% if not read_only %}
+<!-- DM automation switches: saved on their own, apply to the next comment -->
+<div class="card" style="border-left:4px solid #8e44ad;">
+    <h2>DM automation</h2>
+    <form method="POST" action="{{ url_for('save_features') }}">
+        <label style="display:flex; gap:10px; align-items:flex-start; cursor:pointer;">
+            <input type="checkbox" name="dm_everyone" {{ 'checked' if features.dm_everyone }} style="margin-top:4px;">
+            <span><strong>Send DMs to everyone who comments a keyword</strong><br>
+            <span class="text-muted" style="font-size:13px;">Off = only the test accounts (<code>DM_TEST_GSIDS</code> / <code>DM_TEST_USERNAMES</code> in <code>.env</code>) get the DM; everyone else gets just the public reply. Turn this off to stop automatic DMs at once.</span></span>
+        </label>
+        <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">Save DM automation</button>
+    </form>
+</div>
+
+<form method="POST">
+    <div class="card">
+        <h2>Connection</h2>
+        <div style="margin-bottom:12px;">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="testConnection(event)">Test Connection</button>
+            <span id="connection-status" class="text-muted"></span>
+        </div>
+        <details>
+            <summary style="cursor:pointer; font-size:13px; color:#888;">Advanced: Token & Credentials</summary>
+            <div style="margin-top:12px;">
+                <label>Access Token
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <input type="password" name="access_token" id="access_token" value="{{ config.instagram.access_token }}"
+                               style="flex:1;">
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSecret('access_token', this)">Show</button>
+                    </div>
+                </label>
+                <label>Instagram Business Account ID
+                    <input type="text" name="account_id" value="{{ config.instagram.instagram_business_account_id }}">
+                </label>
+                <label>App ID
+                    <input type="text" name="app_id" value="{{ config.instagram.get('app_id', '') }}">
+                </label>
+                <label>App Secret
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <input type="password" name="app_secret" id="app_secret" value="{{ config.instagram.get('app_secret', '') }}" style="flex:1;">
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSecret('app_secret', this)">Show</button>
+                    </div>
+                </label>
+                <p class="text-muted" style="margin-top:8px;">Using Instagram Login token (60-day, auto-refreshable). Saves propagate to <code>.env</code> automatically.</p>
+            </div>
+        </details>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Save Settings</button>
+</form>
+
+<div class="card">
+    <h2>Backup</h2>
+    <p class="text-muted mb-8">Backs up replies.db, config.json and .env with rclone to <code>BACKUP_REMOTE</code> (e.g. a Google Drive folder), keeping 14 days of dated copies. Runs automatically every 24 hours once <code>BACKUP_REMOTE</code> is set in <code>.env</code>; off otherwise.</p>
+    <div style="display:flex; gap:12px; align-items:center;">
+        <button type="button" class="btn btn-sm btn-primary" id="backup-btn" onclick="runBackup()">Backup Now</button>
+        <span id="backup-status" class="text-muted"></span>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Data Deletion Requests</h2>
+    <p class="text-muted mb-8">Requests submitted via the public <a href="/data-deletion" target="_blank"><code>/data-deletion</code></a> form. Pending requests auto-execute after 48 hours unless rejected. Requests for IG users with no data in our DB are silently dropped. "Meta request" rows come from Meta's own deletion callback and are completed automatically.</p>
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
+        <button type="button" class="btn btn-sm btn-secondary" onclick="loadDeletions()">Refresh</button>
+        <span id="deletions-status" class="text-muted"></span>
+    </div>
+    <div style="overflow-x:auto;">
+        <table class="table" id="deletions-table" style="width:100%; font-size:14px;">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Reference</th>
+                    <th>IG Username</th>
+                    <th>Email</th>
+                    <th>Requested</th>
+                    <th>Status</th>
+                    <th>Auto-execute / Decided</th>
+                    <th>Records</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="deletions-tbody">
+                <tr><td colspan="9" class="text-muted">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endif %}
+
+<script>
+function toggleSecret(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (input.type === 'password') { input.type = 'text'; btn.textContent = 'Hide'; }
+    else { input.type = 'password'; btn.textContent = 'Show'; }
+}
+
+async function runBackup() {
+    const btn = document.getElementById('backup-btn');
+    const status = document.getElementById('backup-status');
+    btn.disabled = true;
+    btn.textContent = 'Backing up...';
+    status.textContent = 'Running integrity check + uploading to Google Drive...';
+    try {
+        const resp = await fetch('/api/backup', { method: 'POST' });
+        const data = await resp.json();
+        if (data.status === 'ok') {
+            status.innerHTML = '<strong style="color:#2ecc71;">Backup complete!</strong> ' + data.files.join(', ');
+        } else {
+            status.innerHTML = '<strong style="color:#e74c3c;">Failed:</strong> ' + data.error;
+        }
+    } catch (err) {
+        status.innerHTML = '<strong style="color:#e74c3c;">Error:</strong> ' + err.message;
+    }
+    btn.disabled = false;
+    btn.textContent = 'Backup Now';
+}
+
+function escapeHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function formatRelative(iso) {
+    if (!iso) return '';
+    const t = new Date(iso).getTime();
+    const now = Date.now();
+    const diff = t - now;
+    const abs = Math.abs(diff);
+    const mins = Math.round(abs / 60000);
+    const hrs = Math.round(abs / 3600000);
+    const days = Math.round(abs / 86400000);
+    let unit;
+    if (abs < 60000) unit = 'just now';
+    else if (mins < 60) unit = mins + 'm';
+    else if (hrs < 48) unit = hrs + 'h';
+    else unit = days + 'd';
+    if (unit === 'just now') return unit;
+    return diff < 0 ? unit + ' ago' : 'in ' + unit;
+}
+
+function statusBadge(s) {
+    const colors = {
+        pending: '#f39c12',
+        completed: '#2ecc71',
+        auto_completed: '#27ae60',
+        rejected: '#95a5a6',
+    };
+    const c = colors[s] || '#7f8c8d';
+    return '<span style="background:' + c + ';color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;">' + s + '</span>';
+}
+
+async function loadDeletions() {
+    const tbody = document.getElementById('deletions-tbody');
+    const status = document.getElementById('deletions-status');
+    status.textContent = 'Loading...';
+    try {
+        const resp = await fetch('/api/deletions');
+        const data = await resp.json();
+        const reqs = data.requests || [];
+        if (reqs.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-muted">No deletion requests yet.</td></tr>';
+        } else {
+            tbody.innerHTML = reqs.map(function(r) {
+                const isPending = r.status === 'pending';
+                const decisionCol = isPending
+                    ? '<span style="color:#e67e22;">auto-executes ' + escapeHtml(formatRelative(r.expires_at)) + '</span>'
+                    : escapeHtml(r.decided_at ? formatRelative(r.decided_at) + ' by ' + (r.decided_by || '') : '');
+                const recordsCol = (r.deleted_record_count != null && r.status !== 'pending')
+                    ? '<span title="' + escapeHtml(r.deletion_summary || '') + '">' + r.deleted_record_count + '</span>'
+                    : '';
+                const actions = isPending
+                    ? '<button class="btn btn-sm btn-primary" onclick="approveDeletion(' + r.id + ')">Approve Now</button> '
+                      + '<button class="btn btn-sm btn-secondary" onclick="rejectDeletion(' + r.id + ')">Reject</button>'
+                    : '';
+                return '<tr>'
+                    + '<td>' + r.id + '</td>'
+                    + '<td><code>' + escapeHtml(r.reference || '') + '</code></td>'
+                    + '<td>' + (r.source === 'meta'
+                        ? '<span title="Sent by Meta when someone removed the app or deleted their Instagram data">Meta request</span>'
+                        : '<code>@' + escapeHtml(r.instagram_username) + '</code>') + '</td>'
+                    + '<td>' + escapeHtml(r.email || '') + '</td>'
+                    + '<td title="' + escapeHtml(r.requested_at) + '">' + escapeHtml(formatRelative(r.requested_at)) + '</td>'
+                    + '<td>' + statusBadge(r.status) + '</td>'
+                    + '<td>' + decisionCol + '</td>'
+                    + '<td>' + recordsCol + '</td>'
+                    + '<td>' + actions + '</td>'
+                    + '</tr>';
+            }).join('');
+        }
+        status.textContent = 'Updated ' + new Date().toLocaleTimeString();
+    } catch (err) {
+        status.innerHTML = '<strong style="color:#e74c3c;">Error:</strong> ' + escapeHtml(err.message);
+    }
+}
+
+async function approveDeletion(id) {
+    if (!confirm('Approve and execute deletion for request #' + id + ' now? This permanently removes the user data.')) return;
+    try {
+        const resp = await fetch('/api/deletions/' + id + '/approve', { method: 'POST' });
+        const data = await resp.json();
+        if (data.ok) {
+            alert('Deletion executed. Records affected: ' + data.total + '\n' + (data.summary || ''));
+            loadDeletions();
+        } else {
+            alert('Failed: ' + (data.error || 'unknown'));
+        }
+    } catch (err) {
+        alert('Error: ' + err.message);
+    }
+}
+
+async function rejectDeletion(id) {
+    if (!confirm('Reject request #' + id + '? No data will be deleted.')) return;
+    try {
+        const resp = await fetch('/api/deletions/' + id + '/reject', { method: 'POST' });
+        const data = await resp.json();
+        if (data.ok) {
+            loadDeletions();
+        } else {
+            alert('Failed: ' + (data.error || 'unknown'));
+        }
+    } catch (err) {
+        alert('Error: ' + err.message);
+    }
+}
+
+{% if not read_only %}document.addEventListener('DOMContentLoaded', loadDeletions);{% endif %}
+
+async function testConnection(e) {
+    e.preventDefault();
+    const status = document.getElementById('connection-status');
+    status.textContent = 'Testing...';
+    try {
+        const resp = await fetch('/test-connection');
+        const data = await resp.json();
+        if (data.status === 'ok') {
+            status.innerHTML = '<strong style="color:#2ecc71;">Connected!</strong> @' + (data.account.username || 'unknown');
+        } else {
+            status.innerHTML = '<strong style="color:#e74c3c;">Failed:</strong> ' + data.message;
+        }
+    } catch (err) {
+        status.innerHTML = '<strong style="color:#e74c3c;">Error:</strong> ' + err.message;
+    }
+}
+</script>
+{% endblock %}

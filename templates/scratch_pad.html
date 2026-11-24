@@ -1,0 +1,294 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>DM Scratch Pad</h1>
+<p class="text-muted mb-8">The messages the bot sends by DM, matched to keywords by their tags. You can also tap to copy one and paste it into Instagram yourself.</p>
+
+<!-- The DM conversation every keyword comment gets (dm_flow.py) -->
+<div class="card" id="dm-texts" style="border-left:4px solid #833ab4;">
+    <h2>DM conversation texts</h2>
+    <p class="text-muted mb-8">When someone comments a keyword, the bot sends an opening DM with a button, checks that they
+        follow you, and then sends the Scratch Pad template whose tag matches the keyword. These are the messages
+        around that template. Buttons are limited to 20 characters. An emptied field goes back to the default.</p>
+    <form method="POST" action="{{ url_for('save_dm_texts') }}">
+        {% set labels = [
+            ('open_text', 'Opening message', 1000), ('open_button', 'Opening button', 20),
+            ('follow_text', 'Follow question', 1000), ('follow_yes', '“Yes” button', 20), ('follow_no', '“No” button', 20),
+            ('follow_please_text', 'Asking them to follow', 1000), ('follow_done', '“Done” button', 20),
+            ('follow_retry_text', 'Follow not found yet', 1000), ('follow_retry_button', '“Check again” button', 20),
+            ('follow_giveup_text', 'Giving up after two checks', 1000),
+            ('fallback_text', 'Sent when no template matches the keyword', 1000)] %}
+        {% for key, label, limit in labels %}
+        <label>{{ label }}
+            {% if limit == 20 %}<input type="text" name="{{ key }}" maxlength="20" value="{{ dm_opening[key] }}" placeholder="{{ dm_opening_defaults[key] }}">
+            {% else %}<textarea name="{{ key }}" rows="2" maxlength="1000" placeholder="{{ dm_opening_defaults[key] }}">{{ dm_opening[key] }}</textarea>{% endif %}
+        </label>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary" style="margin-top:10px;">Save DM texts</button>
+    </form>
+</div>
+
+
+<!-- What each keyword sends by DM -->
+{% if delivery and (delivery.choices or delivery.missing) %}
+<div class="card" style="border-left:4px solid #8e44ad;">
+    <h2>What each keyword sends by DM</h2>
+    <p class="text-muted" style="font-size:13px;">When someone comments a keyword and taps the button in the DM, the bot sends the template whose tags match that keyword. {{ delivery.single }} keyword{{ '' if delivery.single == 1 else 's' }} match exactly one template.</p>
+    {% if delivery.choices %}
+    <form method="POST" action="{{ url_for('save_dm_delivery') }}">
+        <p style="font-weight:600; margin:10px 0 6px;">More than one template matches these keywords. Pick the one to send:</p>
+        {% for c in delivery.choices %}
+        <label style="display:block; margin-bottom:8px;">
+            <span class="tag-badge">{{ c.keyword }}</span>
+            <select name="kw:{{ c.keyword }}" style="width:100%; margin-top:4px;">
+                {% for o in c.options %}
+                <option value="{{ o.id }}" {{ 'selected' if o.id == c.chosen }}>[{{ o.tags }}] {{ o.preview }}…</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary btn-sm">Save choices</button>
+    </form>
+    {% endif %}
+    {% if delivery.missing %}
+    <details style="margin-top:12px;">
+        <summary style="cursor:pointer; font-weight:600; color:#b45309;">{{ delivery.missing | length }} keyword{{ '' if delivery.missing | length == 1 else 's' }} with no template</summary>
+        <p class="text-muted" style="font-size:13px; margin-top:6px;">These get the fallback message from "DM conversation texts" above. Add the keyword as a tag on a template below to send something specific.</p>
+        <div class="template-tags" style="margin-top:6px;">
+            {% for kw in delivery.missing %}<span class="tag-badge" style="background:#fef3c7; color:#92400e;">{{ kw }}</span>{% endfor %}
+        </div>
+    </details>
+    {% endif %}
+</div>
+{% endif %}
+
+<!-- Tag filter pills -->
+{% if all_tags %}
+<div class="tag-filters">
+    <a href="{{ url_for('scratch_pad') }}" class="tag-pill {{ 'active' if not active_tag }}">All</a>
+    {% for tag in all_tags %}
+    <a href="{{ url_for('scratch_pad', tag=tag) }}" class="tag-pill {{ 'active' if active_tag == tag }}">{{ tag }}</a>
+    {% endfor %}
+</div>
+{% endif %}
+
+<!-- Templates list -->
+{% if templates %}
+<div id="templates-list">
+{% for t in templates %}
+<div class="card template-card" id="tmpl-{{ t.id }}">
+    <div class="template-header">
+        <div class="template-tags">
+            {% for tag in t.tags.split(',') if tag.strip() %}
+            <span class="tag-badge">{{ tag.strip() }}</span>
+            {% endfor %}
+        </div>
+        <span class="template-uses" title="Times copied">{{ t.use_count }}x</span>
+    </div>
+    <div class="template-body" id="body-{{ t.id }}">{{ t.body }}</div>
+    <div class="template-actions">
+        <button class="btn btn-primary btn-sm copy-btn" onclick="copyTemplate({{ t.id }}, this)">
+            Copy
+        </button>
+        <button class="btn btn-secondary btn-sm" onclick="toggleEdit({{ t.id }})">Edit</button>
+        <form method="POST" action="{{ url_for('delete_template', template_id=t.id) }}" style="display:inline;"
+              onsubmit="return confirm('Delete this template?')">
+            <button type="submit" class="btn btn-sm" style="background:#f8d7da; color:#721c24;">Delete</button>
+        </form>
+    </div>
+
+    <!-- Hidden edit form -->
+    <div class="edit-form" id="edit-{{ t.id }}" style="display:none;">
+        <form method="POST" action="{{ url_for('update_template', template_id=t.id) }}">
+            <label>Tags <span style="font-weight:400; color:#999;">(comma-separated, match keyword triggers)</span></label>
+            <input type="text" name="tags" value="{{ t.tags }}" placeholder="GUIDE, Freebie, Checklist">
+            <label>Message</label>
+            <textarea name="body" rows="4" required>{{ t.body }}</textarea>
+            <div style="margin-top:8px; display:flex; gap:8px;">
+                <button type="submit" class="btn btn-primary btn-sm">Save</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleEdit({{ t.id }})">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endfor %}
+</div>
+{% else %}
+<div class="card" style="text-align:center; padding:40px;">
+    <p class="text-muted">No templates yet{% if active_tag %} for "{{ active_tag }}"{% endif %}. Add one below!</p>
+</div>
+{% endif %}
+
+<!-- Add new template -->
+<div class="card" style="margin-top:24px;">
+    <h2>Add New Template</h2>
+    <form method="POST" action="{{ url_for('add_template') }}">
+        <label>Tags <span style="font-weight:400; color:#999;">(comma-separated, match your keyword triggers)</span></label>
+        <input type="text" name="tags" placeholder="GUIDE, Freebie, Checklist">
+
+        <label>Message</label>
+        <textarea name="body" rows="5" placeholder="Hey! Thanks so much for commenting! Here's the link to tonight's event..." required></textarea>
+
+        <div class="text-muted" style="margin-top:6px; font-size:12px;">
+            Tip: Tags should match your keyword triggers (e.g. "TONIGHT") so the dashboard can auto-suggest this template.
+        </div>
+
+        <button type="submit" class="btn btn-primary mt-16">Add Template</button>
+    </form>
+</div>
+
+<!-- Toast notification -->
+<div id="copy-toast" class="copy-toast">Copied to clipboard!</div>
+
+<style>
+.tag-filters {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+.tag-pill {
+    padding: 5px 14px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    background: #f0f0f0;
+    color: #555;
+    transition: all 0.2s;
+}
+.tag-pill:hover { background: #e0e0e0; }
+.tag-pill.active {
+    background: #833ab4;
+    color: white;
+}
+.template-card {
+    position: relative;
+    transition: box-shadow 0.2s;
+}
+.template-card.just-copied {
+    box-shadow: 0 0 0 2px #2ecc71, 0 2px 8px rgba(46,204,113,0.3);
+}
+.template-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    gap: 8px;
+}
+.template-uses {
+    font-size: 11px;
+    color: #999;
+    background: #f5f5f5;
+    padding: 2px 6px;
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+.template-tags {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+.tag-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #e8daef;
+    color: #6c3483;
+}
+.template-body {
+    font-size: 14px;
+    line-height: 1.5;
+    color: #333;
+    background: #fafafa;
+    padding: 12px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    -webkit-user-select: all;
+    user-select: all;
+}
+.template-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.copy-btn {
+    min-width: 70px;
+}
+.edit-form {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #eee;
+}
+.copy-toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: #2ecc71;
+    color: white;
+    padding: 10px 24px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    transition: transform 0.3s ease;
+    z-index: 1000;
+    pointer-events: none;
+}
+.copy-toast.show {
+    transform: translateX(-50%) translateY(0);
+}
+</style>
+
+<script>
+function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text);
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    return Promise.resolve();
+}
+
+function copyTemplate(id, btn) {
+    const body = document.getElementById('body-' + id).innerText;
+    copyText(body).then(() => {
+        // Visual feedback
+        const card = document.getElementById('tmpl-' + id);
+        card.classList.add('just-copied');
+        btn.textContent = 'Copied!';
+        btn.style.background = '#2ecc71';
+
+        // Show toast
+        const toast = document.getElementById('copy-toast');
+        toast.classList.add('show');
+
+        // Track usage
+        fetch(`/api/scratch-pad/${id}/copied`, { method: 'POST' });
+
+        // Reset after 2s
+        setTimeout(() => {
+            card.classList.remove('just-copied');
+            btn.textContent = 'Copy';
+            btn.style.background = '';
+            toast.classList.remove('show');
+        }, 2000);
+    });
+}
+
+function toggleEdit(id) {
+    const form = document.getElementById('edit-' + id);
+    form.style.display = form.style.display === 'none' ? '' : 'none';
+}
+</script>
+{% endblock %}

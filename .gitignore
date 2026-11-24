@@ -1,0 +1,23 @@
+# Secrets and runtime data
+.env
+config.json
+replies.db
+replies.db-*
+replies.db.bak.*
+*.db
+rclone.conf
+*.pem
+backups/
+
+# Logs
+*.log
+webhook_debug.log.trim
+
+# Generated
+static/thumbs/
+static/link-images/
+__pycache__/
+*.pyc
+venv/
+.venv/
+.DS_Store

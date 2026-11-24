@@ -1,0 +1,34 @@
+{
+  "instagram": {
+    "access_token": "${IG_ACCESS_TOKEN}",
+    "instagram_business_account_id": "${IG_ACCOUNT_ID}",
+    "app_id": "${IG_APP_ID}",
+    "app_secret": "${IG_APP_SECRET}"
+  },
+  "persona": {
+    "creator_name": "",
+    "handle": "",
+    "niche": "",
+    "voice": "",
+    "audience": "",
+    "partner_name": "",
+    "partner_role": "",
+    "friend_languages": ""
+  },
+  "keyword_replies": [],
+  "reel_configs": {},
+  "global_rules": [],
+  "ai_replies": {
+    "enabled": false,
+    "max_per_reel_per_poll": 3,
+    "delay_min_seconds": 30,
+    "delay_max_seconds": 120,
+    "skip_users": [],
+    "friends_list": []
+  },
+  "features": {
+    "dm_everyone": false
+  },
+  "dm_texts": {},
+  "dm_delivery": {}
+}

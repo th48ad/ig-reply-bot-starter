@@ -1,0 +1,288 @@
+{% extends "base.html" %}
+{% block content %}
+
+<!-- API Explorer -->
+<div class="card" style="margin-bottom:16px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <h2 style="margin:0;">API Explorer</h2>
+        <button class="btn btn-sm btn-primary" onclick="testAllPermissions()">Test All Permissions</button>
+    </div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+        <button class="api-btn" onclick="runQuery('account')">Account Info</button>
+        <button class="api-btn" onclick="runQuery('media')">List Media</button>
+        <button class="api-btn" onclick="runQuery('comments')">Get Comments</button>
+        <button class="api-btn" onclick="runQuery('insights')">Insights (Reach)</button>
+        <button class="api-btn" onclick="runQuery('demographics')">Demographics</button>
+        <button class="api-btn" onclick="runQuery('token')">Token Status</button>
+        <button class="api-btn" onclick="runQuery('webhooks')">Webhook Status</button>
+        <button class="api-btn" onclick="runQuery('webhooks_recent')" style="background:#f0e6ff; border-color:#c084fc;">Recent Events</button>
+    </div>
+    <div id="api-result" style="display:none; background:#1e1e2e; color:#a6e3a1; border-radius:8px; padding:12px; font-family:monospace; font-size:11px; max-height:300px; overflow-y:auto; white-space:pre-wrap; word-break:break-word;"></div>
+    <div id="permission-results" style="display:none; margin-top:12px;"></div>
+</div>
+
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <h1>Bot Logs</h1>
+    <div style="display:flex; gap:8px; align-items:center;">
+        <span class="text-muted" style="font-size:12px;" id="log-total">{{ total }} total</span>
+        <form method="POST" action="{{ url_for('clear_logs') }}" style="display:inline;"
+              onsubmit="return confirm('Clear all logs?')">
+            <button type="submit" class="btn btn-sm btn-danger">Clear</button>
+        </form>
+    </div>
+</div>
+
+<!-- Level filter pills -->
+<div style="display:flex; gap:4px; flex-wrap:wrap; margin:8px 0 12px;">
+    <button class="log-filter active" onclick="setFilter('', this)">All</button>
+    <button class="log-filter" onclick="setFilter('ERROR', this)">Errors</button>
+    <button class="log-filter" onclick="setFilter('WEBHOOK', this)">Webhook</button>
+    <button class="log-filter" onclick="setFilter('REPLIED', this)">Replied</button>
+    <button class="log-filter" onclick="setFilter('DM_FLOW', this)">DM Flow</button>
+    <button class="log-filter" onclick="setFilter('ALERT', this)">Alerts</button>
+    <button class="log-filter" onclick="setFilter('AI_REPLIED', this)">AI</button>
+    <button class="log-filter" onclick="setFilter('THROTTLE', this)">Throttle</button>
+    <button class="log-filter" onclick="setFilter('OPENAI_USAGE', this)">OpenAI Usage</button>
+</div>
+
+<div class="card" style="padding:0;">
+    <div id="log-container" style="max-height:calc(100vh - 240px); overflow-y:auto; -webkit-overflow-scrolling:touch;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <thead>
+                <tr style="position:sticky; top:0; background:white; z-index:1;">
+                    <th style="padding:8px 10px; text-align:left; border-bottom:2px solid #eee; width:140px;">Time</th>
+                    <th style="padding:8px 10px; text-align:left; border-bottom:2px solid #eee; width:80px;">Level</th>
+                    <th style="padding:8px 10px; text-align:left; border-bottom:2px solid #eee;">Message</th>
+                </tr>
+            </thead>
+            <tbody id="log-body">
+                {% for log in logs %}
+                <tr class="log-row log-{{ log.level.lower() }}{% if log.details %} has-details{% endif %}" {% if log.details %}onclick="toggleDetails(this)"{% endif %}>
+                    <td class="log-time">{{ log.time[:19] }}</td>
+                    <td><span class="log-badge log-badge-{{ log.level.lower() }}">{{ log.level }}</span></td>
+                    <td class="log-msg">{{ log.message }}{% if log.details %}<span class="expand-icon">&#9654;</span>{% endif %}</td>
+                </tr>
+                {% if log.details %}
+                <tr class="log-details-row" style="display:none;">
+                    <td colspan="3"><pre class="log-details">{{ log.details }}</pre></td>
+                </tr>
+                {% endif %}
+                {% endfor %}
+                {% if not logs %}
+                <tr id="empty-row"><td colspan="3" style="padding:24px; text-align:center; color:#999;">
+                    No logs yet. Start the bot from the Dashboard to begin monitoring.
+                </td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+        <div id="load-more" style="text-align:center; padding:16px; display:none;">
+            <span class="text-muted">Loading more...</span>
+        </div>
+    </div>
+</div>
+
+<style>
+    .log-filter {
+        padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 500;
+        border: none; background: #f0f0f0; color: #555; cursor: pointer; transition: all 0.15s;
+    }
+    .log-filter:hover { background: #e0e0e0; }
+    .log-filter.active { background: #833ab4; color: white; }
+
+    .log-row { border-bottom: 1px solid #f5f5f5; }
+    .log-row:hover { background: #fafafa; }
+    .log-time { color: #999; font-family: monospace; font-size: 11px; padding: 6px 10px; white-space: nowrap; }
+    .log-msg { padding: 6px 10px; word-break: break-word; }
+
+    .log-badge {
+        display: inline-block; padding: 1px 8px; border-radius: 4px;
+        font-size: 10px; font-weight: 700; font-family: monospace; text-transform: uppercase;
+    }
+    .log-badge-poll { background: #e3f2fd; color: #1565c0; }
+    .log-badge-scan { background: #e8eaf6; color: #283593; }
+    .log-badge-info { background: #f3e5f5; color: #6a1b9a; }
+    .log-badge-no_match { background: #f5f5f5; color: #999; }
+    .log-badge-replied { background: #e8f5e9; color: #2e7d32; }
+    .log-badge-ai_replied { background: #e8f5e9; color: #2e7d32; }
+    .log-badge-friend_replied { background: #fce4ec; color: #c62828; }
+    .log-badge-ai_batch { background: #e8f5e9; color: #2e7d32; }
+    .log-badge-ai_friends { background: #fce4ec; color: #c62828; }
+    .log-badge-dry_run { background: #fff3e0; color: #e65100; }
+    .log-badge-error { background: #ffebee; color: #c62828; }
+    .log-badge-alert { background: #fff3e0; color: #e65100; }
+    .log-badge-throttle { background: #ffebee; color: #c62828; }
+    .log-badge-skip { background: #f5f5f5; color: #bbb; }
+    .log-badge-usage { background: #f5f5f5; color: #888; }
+    .log-badge-ai_poll { background: #e3f2fd; color: #1565c0; }
+    .log-badge-skip_replied { background: #f5f5f5; color: #bbb; }
+    .log-badge-ai_skip { background: #f5f5f5; color: #bbb; }
+    .log-badge-ai_wait { background: #fff3e0; color: #e65100; }
+
+    .log-no_match { opacity: 0.6; }
+    .log-skip { opacity: 0.5; }
+
+    @media (max-width: 600px) {
+        .log-time { font-size: 10px; width: auto; }
+        .log-msg { font-size: 12px; word-break: break-word; }
+    }
+
+    .log-row.has-details { cursor: pointer; }
+    .log-row.has-details:hover { background: #f0f0ff; }
+    .expand-icon { margin-left: 6px; font-size: 9px; color: #999; transition: transform 0.2s; display: inline-block; }
+    .expand-icon.open { transform: rotate(90deg); }
+    .log-details {
+        background: #1e1e2e; color: #a6e3a1; border-radius: 6px; padding: 10px;
+        font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-word;
+        margin: 0; max-height: 300px; overflow-y: auto;
+    }
+    .log-details-row td { padding: 0 10px 8px; }
+    .log-badge-webhook { background: #e0f2fe; color: #0369a1; }
+    .log-badge-dm_flow { background: #fce4ec; color: #c62828; }
+    .log-badge-openai_usage { background: #ede7f6; color: #4527a0; }
+
+    .api-btn {
+        padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 500;
+        border: 1px solid #ddd; background: white; color: #333; cursor: pointer;
+        transition: all 0.15s;
+    }
+    .api-btn:hover { background: #f5f5f5; border-color: #bbb; }
+    .api-btn:active { background: #eee; }
+
+    .perm-row { display:flex; align-items:center; gap:8px; padding:4px 0; font-size:13px; }
+    .perm-dot { width:10px; height:10px; border-radius:50%; }
+    .perm-pass { background:#2ecc71; }
+    .perm-fail { background:#e74c3c; }
+</style>
+
+<script>
+let currentOffset = {{ logs | length }};
+let loading = false;
+let hasMore = {{ 'true' if logs | length >= 200 else 'false' }};
+let currentFilter = '';
+
+function renderRow(log) {
+    const level = log.level.toLowerCase();
+    const hasDetails = !!log.details;
+    const expandIcon = hasDetails ? '<span class="expand-icon">&#9654;</span>' : '';
+    const clickAttr = hasDetails ? ' onclick="toggleDetails(this)"' : '';
+    let html = `<tr class="log-row log-${level}${hasDetails ? ' has-details' : ''}"${clickAttr}>
+        <td class="log-time">${log.time.substring(0, 19)}</td>
+        <td><span class="log-badge log-badge-${level}">${log.level}</span></td>
+        <td class="log-msg">${log.message}${expandIcon}</td>
+    </tr>`;
+    if (hasDetails) {
+        const formatted = typeof log.details === 'string' ? log.details : JSON.stringify(log.details, null, 2);
+        html += `<tr class="log-details-row" style="display:none;">
+            <td colspan="3"><pre class="log-details">${formatted}</pre></td>
+        </tr>`;
+    }
+    return html;
+}
+
+async function loadMore() {
+    if (loading || !hasMore) return;
+    loading = true;
+    document.getElementById('load-more').style.display = 'block';
+
+    const params = new URLSearchParams({ offset: currentOffset, limit: 200 });
+    if (currentFilter) params.set('level', currentFilter);
+
+    try {
+        const resp = await fetch('/api/logs?' + params);
+        const data = await resp.json();
+        const tbody = document.getElementById('log-body');
+
+        for (const log of data.logs) {
+            tbody.insertAdjacentHTML('beforeend', renderRow(log));
+        }
+
+        currentOffset += data.logs.length;
+        hasMore = data.has_more;
+    } catch (e) {}
+
+    loading = false;
+    document.getElementById('load-more').style.display = 'none';
+}
+
+function setFilter(level, btn) {
+    currentFilter = level;
+    document.querySelectorAll('.log-filter').forEach(f => f.classList.remove('active'));
+    btn.classList.add('active');
+
+    // Reload from scratch with filter
+    currentOffset = 0;
+    hasMore = true;
+    const tbody = document.getElementById('log-body');
+    tbody.innerHTML = '';
+    loadMore();
+}
+
+// Infinite scroll
+const container = document.getElementById('log-container');
+container.addEventListener('scroll', () => {
+    if (container.scrollTop + container.clientHeight >= container.scrollHeight - 100) {
+        loadMore();
+    }
+});
+
+// --- Expand/Collapse Details ---
+function toggleDetails(row) {
+    const detailsRow = row.nextElementSibling;
+    if (!detailsRow || !detailsRow.classList.contains('log-details-row')) return;
+    const icon = row.querySelector('.expand-icon');
+    if (detailsRow.style.display === 'none') {
+        detailsRow.style.display = '';
+        if (icon) icon.classList.add('open');
+        // Pretty-format JSON if not already
+        const pre = detailsRow.querySelector('.log-details');
+        if (pre && !pre.dataset.formatted) {
+            try {
+                const parsed = JSON.parse(pre.textContent);
+                pre.textContent = JSON.stringify(parsed, null, 2);
+            } catch (e) {}
+            pre.dataset.formatted = '1';
+        }
+    } else {
+        detailsRow.style.display = 'none';
+        if (icon) icon.classList.remove('open');
+    }
+}
+
+// --- API Explorer ---
+async function runQuery(type) {
+    const resultEl = document.getElementById('api-result');
+    resultEl.style.display = 'block';
+    resultEl.textContent = 'Loading...';
+    try {
+        const resp = await fetch('/api/explorer?query=' + type);
+        const data = await resp.json();
+        resultEl.textContent = JSON.stringify(data, null, 2);
+    } catch (e) {
+        resultEl.textContent = 'Error: ' + e.message;
+    }
+}
+
+async function testAllPermissions() {
+    const container = document.getElementById('permission-results');
+    container.style.display = 'block';
+    container.innerHTML = '<span class="text-muted">Testing permissions...</span>';
+
+    try {
+        const resp = await fetch('/api/explorer?query=test_all');
+        const data = await resp.json();
+        let html = '';
+        for (const [perm, result] of Object.entries(data.results || {})) {
+            const pass = result.status === 'ok';
+            html += `<div class="perm-row">
+                <span class="perm-dot ${pass ? 'perm-pass' : 'perm-fail'}"></span>
+                <strong>${perm}</strong>
+                <span class="text-muted">${result.detail || ''}</span>
+            </div>`;
+        }
+        container.innerHTML = html;
+    } catch (e) {
+        container.innerHTML = '<span style="color:#e74c3c;">Error: ' + e.message + '</span>';
+    }
+}
+</script>
+{% endblock %}

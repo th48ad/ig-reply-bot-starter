@@ -299,4 +299,4 @@ and Smart Replies and moderation are off.
 
 ## License
 
-TODO: no license chosen yet.
+MIT. See [LICENSE](LICENSE).

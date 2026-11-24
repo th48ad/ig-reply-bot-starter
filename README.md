@@ -28,10 +28,21 @@ Instagram professional (Business or Creator) account.
 The bot is **webhook-driven**: Meta POSTs every new comment and DM to your server, so
 it needs a public HTTPS address (see [Requirements](#requirements)).
 
+> **New here? Follow [`docs/SETUP.md`](docs/SETUP.md).** It's a step-by-step checklist
+> from a blank server to a working bot: accounts and costs, server, domain and HTTPS,
+> OpenAI key, Meta app, Google sign-in, webhooks, an end-to-end test, troubleshooting, and
+> every `.env` setting explained. The sections below are a reference.
+
+**Not included:** this is the Instagram bot only. There is no website, shop, lead
+capture, email sending, push notifications or ManyChat integration. The bot doesn't
+need a website. Its only public pages are the dashboard login and a data-deletion form.
+
 ## Requirements
 
 - Python 3.10+
-- An Instagram **professional** account (Business or Creator)
+- An Instagram **professional** account (Business or Creator), with **Allow access to
+  messages** turned on in the Instagram app (Settings → Messages and story replies →
+  Message controls / Connected tools). Without it, DMs fail
 - A Meta developer app (free, see below)
 - A server reachable over **public HTTPS** with a valid certificate. Meta won't deliver
   webhooks to `http://` or self-signed addresses. For local testing, a tunnel such as
@@ -113,6 +124,19 @@ dashboard, not by hand:
 | `features.dm_everyone` | Settings → DM automation | **Off by default**: only test accounts get automatic DMs. Turn it on when you're happy |
 | `dm_texts` | DM Scratch Pad | The opening DM, the follow-check messages and the fallback message |
 | `dm_delivery` | DM Scratch Pad | Which template a keyword sends when several match |
+
+### Dashboard login
+
+Two options, usable together:
+
+- **Passwords:** `AUTH_USERS=name:password,name2:password2`.
+- **Sign in with Google:** create an OAuth client (type *Web application*) in Google Cloud
+  with the redirect URI `https://<your-host>/auth/google/callback`. Set
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and list who may sign in in
+  `GOOGLE_ALLOWED_EMAILS` (empty = nobody). Step 5b of [`docs/SETUP.md`](docs/SETUP.md)
+  walks through the consent screen.
+
+With neither configured, the dashboard refuses to load. Sessions last 30 days.
 
 ## 3. Run locally
 

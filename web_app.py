@@ -270,8 +270,8 @@ def google_callback():
     email = user_info.get("email", "").lower()
     name = user_info.get("name", email)
 
-    # Check if email is allowed
-    if GOOGLE_ALLOWED_EMAILS and email not in GOOGLE_ALLOWED_EMAILS:
+    # Only listed emails get in; an empty list lets nobody in (never "any Google account")
+    if email not in GOOGLE_ALLOWED_EMAILS:
         return render_template("login.html",
                                error=f"Access denied for {email}. Contact the admin.",
                                google_enabled=True)
@@ -2384,16 +2384,23 @@ def data_deletion_form():
     return render_template_string(_DELETION_FORM_PAGE, reference=result["reference"])
 
 
+def _instagram_app_credentials():
+    """The Instagram app ID and secret, with ${ENV_VAR} placeholders resolved.
+    An unset placeholder counts as empty."""
+    ig = load_config(resolve=True).get("instagram", {})
+    clean = lambda v: "" if not isinstance(v, str) or v.startswith("${") else v.strip()
+    return clean(ig.get("app_id", "")), clean(ig.get("app_secret", ""))
+
+
 IG_OAUTH_SCOPES = "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments,instagram_business_manage_insights"
 
 
 @app.route("/auth/instagram")
 def auth_instagram():
     """Redirect to Instagram OAuth authorization page."""
-    config = load_config()
-    app_id = config["instagram"].get("app_id", "")
+    app_id, _ = _instagram_app_credentials()
     if not app_id:
-        flash("Set your App ID in Settings first.", "error")
+        flash("Set IG_APP_ID and IG_APP_SECRET in .env (or the App ID/Secret under Settings → Advanced) first.", "error")
         return redirect(url_for("settings"))
 
     redirect_uri = request.host_url.rstrip("/") + url_for("auth_instagram_callback")
@@ -2444,8 +2451,7 @@ def auth_instagram_callback():
         return redirect(url_for("settings"))
 
     config = load_config()
-    app_id = config["instagram"].get("app_id", "")
-    app_secret = config["instagram"].get("app_secret", "")
+    app_id, app_secret = _instagram_app_credentials()
     redirect_uri = request.host_url.rstrip("/") + url_for("auth_instagram_callback")
 
     try:

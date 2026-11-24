@@ -1,7 +1,11 @@
 # Instagram Reply Bot
 
 Self-hosted Flask app that answers comments and DMs on one Instagram professional
-account. See README.md for setup; this file is the architecture map for working on the code.
+account. This file is the architecture map for working on the code.
+
+**Helping someone set it up?** Follow `docs/SETUP.md` step by step: run each step's
+**Check** with them before moving on, and use its Troubleshooting table. Never ask them to
+paste secrets into the chat; have them edit `.env` on the server. README.md is the reference.
 
 ## The one thing to know: it's webhook-driven, not polling
 
@@ -86,8 +90,9 @@ only `print()` `[AI_ERROR]` to stdout.
 
 ## Auth
 
-Password logins (`AUTH_USERS`) and optional Google OAuth (`GOOGLE_ALLOWED_EMAILS`). With
-neither configured, every page answers 503. Usernames in `REVIEWER_USERS` are read-only
+Password logins (`AUTH_USERS`) and optional Google OAuth (`GOOGLE_CLIENT_ID`/`_SECRET`).
+Only emails in `GOOGLE_ALLOWED_EMAILS` get in; an empty list admits nobody. With neither
+login configured, every page answers 503. Usernames in `REVIEWER_USERS` are read-only
 and limited to `web_app.REVIEWER_PATHS`; a new page is invisible to them unless added there.
 Public paths: login, icons, `/static/`, `/webhooks/`, `/meta/`, `/data-deletion`,
 `/auth/instagram/callback` (which checks the session and a one-time `state` itself).
